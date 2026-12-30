@@ -14,6 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.printDocumentName
 import dev.ahnafnafee.masonprint.core.AppState
@@ -48,16 +51,22 @@ internal fun ReleasedJobsContent(
     val printTransactions = remember(state.releaseHistory, state.releaseTransactions) {
         unmatchedPrintTransactions(state.releaseHistory, state.releaseTransactions.orEmpty())
     }
-    val cancellationAvailable = state.signedIn && state.busy == null && state.upload == null && state.cancellingReleaseId == null
+    // Cancelling races the printer, so only another change may hold it up, never a read.
+    val blocked = writeBlockReason(state.ops)
+    val cancellationAvailable = state.signedIn && blocked == null
     val canClearReceipts = !state.releasing && state.cancellingReleaseId == null
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Released jobs") }, navigationIcon = {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-        }, actions = {
-            IconButton(onClick = onRefresh, enabled = state.signedIn && !state.checkingReleaseHistory) {
-                Icon(Icons.Filled.Refresh, "Refresh released jobs")
-            }
-        })
+        Box {
+            TopAppBar(title = { Text("Released jobs") }, navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            }, actions = {
+                IconButton(onClick = onRefresh, enabled = state.signedIn && !state.checkingReleaseHistory) {
+                    Icon(Icons.Filled.Refresh,
+                        if (state.checkingReleaseHistory) "Checking recent print activity" else "Refresh released jobs")
+                }
+            })
+            ReadingBar(visible = state.checkingReleaseHistory)
+        }
     }) { padding ->
         LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -66,13 +75,17 @@ internal fun ReleasedJobsContent(
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = onStatement) { Text("View statement") }
             }
-            if (state.checkingReleaseHistory) item {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("Checking recent print activity…", style = MaterialTheme.typography.bodySmall)
+            // Only the first read needs words; later ones have the bar and leave the list where it is.
+            if (state.checkingReleaseHistory && state.releaseTransactions == null) item {
+                Text("Checking recent print activity…", style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             state.releaseHistoryFailure?.let { failure -> item {
-                FailureSummary(failure)
-                TextButton(onClick = onRefresh, enabled = !state.checkingReleaseHistory) { Text("Retry") }
+                NoteCard(
+                    title = "Couldn't check recent print activity", body = readCause(failure),
+                    tone = MasonTone.Warn, announce = true,
+                    action = { TextButton(onClick = onRefresh, enabled = !state.checkingReleaseHistory) { Text("Retry") } },
+                )
             } }
             if (state.releaseHistory.isEmpty() && printTransactions.isEmpty() && state.releaseTransactions != null &&
                 !state.checkingReleaseHistory && state.releaseHistoryFailure == null) item {
@@ -115,7 +128,8 @@ internal fun ReleasedJobsContent(
                                         result.verdict == CancelVerdict.Accepted -> "Cancellation accepted"
                                         result.verdict == CancelVerdict.Refused -> "Cancellation refused"
                                         else -> "Cancellation unconfirmed"
-                                    }, style = MaterialTheme.typography.labelLarge)
+                                    }, style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                                     if (state.cancellingReleaseId == record.id) LinearProgressIndicator(Modifier.fillMaxWidth())
                                     else Text(result.message, style = MaterialTheme.typography.bodyMedium)
                                 }
@@ -126,6 +140,9 @@ internal fun ReleasedJobsContent(
                                 onClick = { cancelId = record.id }, enabled = cancellationAvailable,
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text(if (record.cancellation == null) "Try to cancel" else "Try to cancel again") }
+                            if (state.cancellingReleaseId != record.id) blocked?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             val printerMake = state.devices.firstOrNull { it.location == record.printerLocation }?.make
                             StopPrintingGuide(
                                 record.printerName, printerMake, state.host,
@@ -137,6 +154,9 @@ internal fun ReleasedJobsContent(
             }
             if (state.releaseHistory.isNotEmpty()) item {
                 TextButton(onClick = { clearing = true }, enabled = canClearReceipts) { Text("Clear receipts") }
+                if (!canClearReceipts) blocked?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (printTransactions.isNotEmpty()) {
                 item { SectionLabel("Print charges from your statement") }
@@ -169,6 +189,7 @@ internal fun ReleasedJobsContent(
                     Text(record.printerName)
                     Text("GMU usually starts printing immediately, so cancellation may already be too late. The server decides and its response will appear on this receipt.")
                     Text("Cancellation does not guarantee a refund. Check your statement for billing changes.")
+                    blocked?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = { TextButton(onClick = { cancelId = null; onCancel(record.id) },

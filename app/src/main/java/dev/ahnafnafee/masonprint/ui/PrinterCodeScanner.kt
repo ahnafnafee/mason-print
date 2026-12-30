@@ -139,7 +139,13 @@ internal fun PrinterCodeScanner(
     // re-reads the permission, so without this the viewfinder stays dead after coming back and the
     // student has to leave the tab and return — the dead end the stock app left its users in
     // (docs/FINDINGS.md U5: "camera denied → 'Please enable camera permission' with no way out").
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { permission = cameraPermissionOf(context) }
+    // The answer to the permission dialog arrives before this resume, so a refusal must not be reset
+    // to "unasked": nothing would ask again and the wait would never end.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val now = cameraPermissionOf(context)
+        if (now == Permission.Granted) permission = now
+        else if (permission == Permission.Granted) permission = Permission.Denied
+    }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -469,7 +475,7 @@ private fun BoxScope.ViewfinderHint(message: String) {
             message,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp).announceChanges(),
         )
     }
 }
@@ -492,7 +498,7 @@ private fun BoxScope.ScannedStrip(onScanAgain: () -> Unit) {
                 Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.primary,
             )
-            Text("Code read.", style = MaterialTheme.typography.labelMedium)
+            Text("Code read.", modifier = Modifier.announceChanges(), style = MaterialTheme.typography.labelMedium)
             TextButton(onClick = onScanAgain) { Text("Scan again") }
         }
     }

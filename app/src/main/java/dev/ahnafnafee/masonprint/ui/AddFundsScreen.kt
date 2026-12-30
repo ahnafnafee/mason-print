@@ -39,6 +39,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
@@ -164,9 +166,15 @@ private fun BalanceCard(state: AppState) {
     ) {
         RowAvatar(Icons.Filled.Savings, size = 56, tone = MasonTone.Neutral)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Print balance", style = MaterialTheme.typography.labelMedium)
+            Text(
+                if (state.balanceStale) "Last known print balance" else "Print balance",
+                style = MaterialTheme.typography.labelMedium,
+            )
             Text(
                 state.balanceText ?: "—",
+                modifier = if (state.balanceText == null) {
+                    Modifier.semantics { contentDescription = "Balance not available" }
+                } else Modifier,
                 style = LocalMasonType.current.money,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -279,10 +287,11 @@ private fun MoneyInSection(state: AppState, onRefresh: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SectionLabel("Money in", Modifier.weight(1f))
-        TextButton(onClick = onRefresh) {
+        val reading = state.loadingTransactions || state.refreshing
+        TextButton(onClick = onRefresh, enabled = !reading) {
             Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.size(6.dp))
-            Text("Refresh")
+            Text(if (reading) "Refreshing…" else "Refresh")
         }
     }
     val credits = remember(state.transactions) { state.transactions.filter { it.isCredit } }

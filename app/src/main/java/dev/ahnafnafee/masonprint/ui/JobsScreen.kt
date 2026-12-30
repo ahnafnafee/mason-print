@@ -99,8 +99,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -110,11 +113,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.CostPreview
+import dev.ahnafnafee.masonprint.core.Op
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.core.stillAwaitsCosting
 import dev.ahnafnafee.masonprint.data.model.CostCenter
 import dev.ahnafnafee.masonprint.data.model.Device
 import dev.ahnafnafee.masonprint.data.model.PrintJob
+import dev.ahnafnafee.masonprint.data.net.PharosFailure
 import dev.ahnafnafee.masonprint.ui.theme.MasonType
 import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
 import dev.ahnafnafee.masonprint.ui.theme.SelectedCardCorner
@@ -124,6 +129,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.Job
 
 /**
  * The queue.
@@ -158,11 +164,13 @@ fun JobsScreen(
     snackbar: SnackbarHostState,
     onPickDocument: () -> Unit,
     preparingDocuments: Boolean = false,
+    waitingDocuments: Int = 0,
 ) {
     var showReleased by rememberSaveable { mutableStateOf(false) }
     var fundingOpen by rememberSaveable { mutableStateOf(false) }
     var printOptionLocations by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var jobsToCancel by remember { mutableStateOf<List<PrintJob>>(emptyList()) }
+    var cancelLocations by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var estimateJob by remember { mutableStateOf<Job?>(null) }
     // Not `rememberSaveable`: a cost preview is an answer to a question that was asked a second ago,
     // and after a rotation the honest thing is to ask again rather than quote a stale total.
     var costPreview by remember { mutableStateOf<CostPreview?>(null) }
@@ -182,7 +190,21 @@ fun JobsScreen(
      *
      * Selection is deliberately *not* cleared here: the release flow reads `state.chosen`.
      */
-    val estimate: () -> Unit = { session.previewCost(chosen) { preview -> costPreview = preview } }
+    val estimate: () -> Unit = {
+        estimateJob?.cancel()
+        costPreview = null
+        // Already finished if the answer came back before this line.
+        estimateJob = session.previewCost(chosen) { preview ->
+            costPreview = preview
+            estimateJob = null
+        }?.takeIf { it.isActive }
+    }
+    val closeEstimate: () -> Unit = {
+        estimateJob?.cancel()
+        estimateJob = null
+        costPreview = null
+    }
+    val blocked = writeBlockReason(state.ops)
     val release: () -> Unit = {
         if (state.selectedDevice == null) router.push(Route.Release) else router.reviewSelectedPrinter()
     }
@@ -210,7 +232,7 @@ fun JobsScreen(
             onChargeTo = { fundingOpen = true },
             onPrintOptions = { printOptionLocations = ArrayList(chosen.filter { it.pending }.map { it.location }) },
             onEstimate = estimate,
-            onCancelJobs = { jobsToCancel = chosen.filter { it.pending } },
+            onCancelJobs = { cancelLocations = ArrayList(chosen.filter { it.pending }.map { it.location }) },
             onRelease = release,
             onAddFunds = { router.push(Route.AddFunds) },
         ),
@@ -230,40 +252,29 @@ fun JobsScreen(
                      * *above* the list because both of them change how a release from it should be
                      * read.
                      */
-                    if (state.upload == null && !preparingDocuments) {
-                        state.busy?.let { BusyStrip(it) }
-                    }
+                    // Changes only: reads have the bar under the title, and an upload has its own card.
+                    state.ops.entries.firstOrNull { it.key.blocking && it.key != Op.Upload }
+                        ?.let { BusyStrip(it.value.label) }
                     UploadQueueStatus(
                         state = state,
+                        fraction = session.uploadFraction,
+                        bytesSent = session.uploadBytes,
                         preparing = preparingDocuments,
+                        waitingCount = waitingDocuments,
                         onDismiss = session::dismissUploadIssue,
+                        onCancel = session::cancelUpload,
+                        onRetry = session::retryUpload,
+                        onCheckQueue = session::checkUnconfirmedUploads,
                     )
 
-                    if (state.stale) {
-                        /*
-                         * Stale is not an error screen (§5.6). The list on screen is real and cached,
-                         * so it stays; what changed is the trust level of the balance. A full-screen
-                         * error here would hide the queue a student needs in order to walk to a
-                         * printer that is already in the building.
-                         */
-                        NoteCard(
-                            title = "No connection to ${state.host}",
-                            body = "This is the queue Mason Print cached " +
-                                "${humanDuration(System.currentTimeMillis() - state.loadedAt)} ago. " +
-                                "Jobs may already have expired, and nothing can be released until you " +
-                                "are back on campus Wi-Fi.",
-                            icon = Icons.Filled.CloudOff,
-                            tone = MasonTone.Warn,
-                            action = {
-                                TextButton(onClick = { session.refresh() }) {
-                                    ButtonGlyph(Icons.Filled.CloudOff)
-                                    Text("Retry")
-                                }
-                            },
-                        )
-                    } else {
-                        FailureSummary(state.failure)
-                    }
+                    // A certificate question has its own screen.
+                    state.failure?.takeUnless { it is PharosFailure.TlsNotTrusted }
+                        ?.let { ActionFailureCard(it, onDismiss = session::dismissFailure) }
+                    QueueReadCard(
+                        state = state,
+                        onRetry = { session.refresh() },
+                        onLoadMore = { session.loadMoreJobs() },
+                    )
 
                     FundingStrip(
                         state = state,
@@ -281,7 +292,8 @@ fun JobsScreen(
                     visible = visible,
                     showReleased = showReleased,
                     onToggleShowReleased = { showReleased = it },
-                    onSelectAll = { session.toggleSelectAll(showReleased) },
+                    // Waiting jobs only: one released job in the selection would block the release.
+                    onSelectAll = { session.toggleSelectAll(showReleased = false) },
                     onClear = { session.clearSelection() },
                 )
                 TextButton(onClick = { router.push(Route.ReleasedJobs) }) { Text("Released jobs and charges") }
@@ -293,10 +305,7 @@ fun JobsScreen(
                     state = state,
                     checked = job.location in state.selection,
                     reduced = reduced,
-                    onToggle = { on ->
-                        val next = if (on) state.selection + job.location else state.selection - job.location
-                        session.setSelection(next)
-                    },
+                    onToggle = { session.toggleJob(job.location) },
                     onPreview = {
                         PreviewHandoff.location = job.location
                         router.push(Route.Preview)
@@ -305,7 +314,7 @@ fun JobsScreen(
                 )
             }
 
-            if (visible.isEmpty() && state.upload == null && !preparingDocuments && state.busy == null) {
+            if (visible.isEmpty() && state.upload == null && !preparingDocuments) {
                 item(key = "empty") {
                     QueueEmpty(
                         state = state,
@@ -317,7 +326,8 @@ fun JobsScreen(
                 }
             }
 
-            if (state.nextJobsPage != null && visible.isNotEmpty()) {
+            // Also under an empty list: the first page can hold nothing but released jobs.
+            if (state.nextJobsPage != null) {
                 item(key = "load-more") {
                     LoadMorePill(state = state, onLoadMore = { session.loadMoreJobs() })
                 }
@@ -329,27 +339,30 @@ fun JobsScreen(
         }
     }
 
+    val jobsToCancel = state.jobs.filter { it.pending && it.location in cancelLocations }
     if (jobsToCancel.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { jobsToCancel = emptyList() },
+            onDismissRequest = { cancelLocations = arrayListOf() },
             title = { Text(if (jobsToCancel.size == 1) "Cancel print job?" else "Cancel print jobs?") },
             text = {
                 val document = jobsToCancel.singleOrNull()?.name?.takeIf(String::isNotBlank)
-                Text(when {
-                    document != null -> "Remove $document from the print queue?"
-                    jobsToCancel.size == 1 -> "Remove this document from the print queue?"
-                    else -> "Remove ${jobsToCancel.size} documents from the print queue?"
-                })
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(when {
+                        document != null -> "Remove $document from the print queue?"
+                        jobsToCancel.size == 1 -> "Remove this document from the print queue?"
+                        else -> "Remove ${jobsToCancel.size} documents from the print queue?"
+                    })
+                    blocked?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    session.deleteJobs(jobsToCancel)
-                    jobsToCancel = emptyList()
-                }, enabled = state.busy == null && state.upload == null) {
+                    if (session.deleteJobs(jobsToCancel)) cancelLocations = arrayListOf()
+                }, enabled = blocked == null) {
                     Text(if (jobsToCancel.size == 1) "Cancel job" else "Cancel jobs")
                 }
             },
-            dismissButton = { TextButton(onClick = { jobsToCancel = emptyList() }) { Text("Keep in queue") } },
+            dismissButton = { TextButton(onClick = { cancelLocations = arrayListOf() }) { Text("Keep in queue") } },
         )
     }
 
@@ -358,7 +371,7 @@ fun JobsScreen(
         PrintOptionsDialog(
             jobs = printOptionJobs,
             canEdit = state.capabilities?.finishingUpdateAllowed != false,
-            enabled = state.busy == null && state.upload == null,
+            enabled = blocked == null,
             onDismiss = { printOptionLocations = arrayListOf() },
             onApply = { edits ->
                 if (session.applyFinishing(printOptionJobs, edits)) printOptionLocations = arrayListOf()
@@ -366,13 +379,13 @@ fun JobsScreen(
         )
     }
 
-    costPreview?.let { preview ->
+    if (costPreview != null || estimateJob != null) {
         EstimateDialog(
-            preview = preview,
-            onDismiss = { costPreview = null },
-            onRetry = { session.previewCost(chosen) { costPreview = it } },
+            preview = costPreview,
+            onDismiss = closeEstimate,
+            onRetry = estimate,
             onChargeTo = {
-                costPreview = null
+                closeEstimate()
                 fundingOpen = true
             },
         )
@@ -408,10 +421,61 @@ private fun BusyStrip(label: String) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            CircularProgressIndicator(Modifier.size(14.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
+}
+
+/**
+ * Why the queue on screen may be out of date. Not an error screen (§5.6): the list is real and still
+ * readable, and releasing stays available because the server decides that, not this card.
+ */
+@Composable
+private fun QueueReadCard(state: AppState, onRetry: () -> Unit, onLoadMore: () -> Unit) {
+    val note = queueReadNote(state, rememberNow()) ?: return
+    val running = if (note.loadingMore) state.loadingMoreJobs else state.refreshing
+    NoteCard(
+        title = note.title,
+        body = note.body,
+        icon = Icons.Filled.CloudOff,
+        tone = MasonTone.Warn,
+        announce = true,
+        action = {
+            TextButton(
+                onClick = if (note.loadingMore) onLoadMore else onRetry,
+                enabled = !running,
+                colors = ButtonDefaults.textButtonColors(contentColor = currentMasonColors.onWarnContainer),
+            ) { Text(if (running) "Retrying…" else "Retry") }
+        },
+    )
+}
+
+/** Something the user asked for that failed. It stays until dismissed, or until the connection is back. */
+@Composable
+private fun ActionFailureCard(failure: PharosFailure, onDismiss: () -> Unit) {
+    val offline = failure is PharosFailure.Offline
+    NoteCard(
+        title = if (offline) "The print server did not answer" else failure.headline(),
+        body = when {
+            offline -> "Check your connection. The request may have arrived, so check the queue before trying again."
+            else -> failure.detailLine()
+                ?: if (failure.retryable) "This is usually temporary." else "The server gave no more detail."
+        },
+        icon = Icons.Filled.Error,
+        tone = MasonTone.Error,
+        announce = true,
+        action = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+            ) { Text("Dismiss") }
+        },
+    )
 }
 
 // --------------------------------------------------------------------------- funding strip
@@ -432,7 +496,7 @@ private fun fundingVariantFor(state: AppState): FundingVariant {
     return when {
         state.costCenter?.isNotBlank() == true -> FundingVariant.Department
         balance != null && balance < 0.0 -> FundingVariant.Arrears
-        state.stale -> FundingVariant.Cached
+        state.balanceStale -> FundingVariant.Cached
         state.purseBreakdown.isNotEmpty() -> FundingVariant.Purses
         else -> FundingVariant.Plain
     }
@@ -658,7 +722,7 @@ private fun ListHeader(
                 Text(
                     if (showReleased) "All queue jobs" else "Waiting to release",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f, fill = false).semantics { heading() },
                 )
                 InfoTip(
                     term = "Waiting to release",
@@ -666,29 +730,14 @@ private fun ListHeader(
                         "and release it there. That is when it prints and when you pay.",
                 )
             }
-            if (visible.isNotEmpty()) {
-                if (state.selection.isNotEmpty()) {
-                    TextButton(onClick = onClear) { Text("Clear") }
-                } else {
-                    TextButton(onClick = onSelectAll) { Text("Select all") }
-                }
+            if (state.selection.isNotEmpty()) {
+                TextButton(onClick = onClear) { Text("Clear selection") }
+            } else if (visible.any { it.pending }) {
+                TextButton(onClick = onSelectAll) { Text("Select all") }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                buildString {
-                    state.jobsCount?.let { append("$it on the server") }
-                    if (state.loadedAt > 0L) {
-                        if (isNotEmpty()) append("  ·  ")
-                        append("read ").append(humanDuration(System.currentTimeMillis() - state.loadedAt)).append(" ago")
-                    }
-                }.ifBlank { "not read yet" },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            QueueAge(state.jobsCount, state.loadedAt, Modifier.weight(1f))
             /*
              * A button that names what it will do, not a switch labelled "Released". The switch sat
              * in a row of status text, which read as a statement about the jobs rather than a control
@@ -700,6 +749,25 @@ private fun ListHeader(
             }
         }
     }
+}
+
+@Composable
+private fun QueueAge(count: Long?, loadedAt: Long, modifier: Modifier = Modifier) {
+    val now = rememberNow()
+    Text(
+        buildString {
+            count?.let { append("$it on the server") }
+            if (loadedAt > 0L) {
+                if (isNotEmpty()) append("  ·  ")
+                append("read ").append(humanDuration(now - loadedAt)).append(" ago")
+            }
+        }.ifBlank { "not read yet" },
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 // --------------------------------------------------------------------------- job row
@@ -814,13 +882,7 @@ private fun JobRow(
                     Text("Cost center: $it", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(
-                    timingLine(job),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                JobTiming(job, state.loadedAt)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -908,13 +970,17 @@ private fun JobPrice(job: PrintJob, state: AppState, inline: Boolean = false) {
         job.isReleased -> "reported"
         else -> "estimate"
     }
+    // One phrase: on its own the placeholder is read out as "dash".
+    val spoken = Modifier.clearAndSetSemantics {
+        contentDescription = if (job.costUnknown) "Price: $label" else "$amount, $label"
+    }
     if (inline) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        FlowRow(spoken, horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             MoneyText(amount)
             Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(spoken, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             MoneyText(amount)
             Text(label, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 2)
@@ -950,16 +1016,31 @@ internal fun specLine(job: PrintJob): String {
     ).joinToString(", ")
 }
 
-/** "Sent 4 minutes ago · expires in 6 days", built from the server's own fields. */
-private fun timingLine(job: PrintJob): String {
+@Composable
+private fun JobTiming(job: PrintJob, readAt: Long) {
+    Text(
+        timingLine(job, readAt, rememberNow()),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * "Sent 4 minutes ago · expires in 6 days", built from the server's own fields. The server's age was
+ * true at [readAt], so the time since then is added.
+ */
+private fun timingLine(job: PrintJob, readAt: Long, now: Long): String {
     val parts = mutableListOf<String>()
     val age = job.submissionAgeSeconds
+    val sinceRead = if (readAt > 0L) (now - readAt).coerceAtLeast(0L) else 0L
     when {
-        age != null -> parts += "sent ${humanDuration((age * 1000).toLong())} ago"
+        age != null -> parts += "sent ${humanDuration((age * 1000).toLong() + sinceRead)} ago"
         job.submittedAt != null -> parts += "sent ${formatInstant(job.submittedAt)}"
     }
     job.expiresAt?.let { exp ->
-        val until = Duration.between(Instant.now(), exp)
+        val until = Duration.between(Instant.ofEpochMilli(now), exp)
         parts += when {
             until.isNegative -> "expired ${humanDuration(-until.toMillis())} ago"
             until.toDays() >= 1 -> "expires in ${until.toDays()} d"
@@ -980,8 +1061,43 @@ private fun QueueEmpty(
     onRetry: () -> Unit,
     onDiagnostics: () -> Unit,
 ) {
+    val neverRead = state.loadedAt == 0L && state.jobs.isEmpty()
+    val problem = state.readFailure
     Spacer(Modifier.height(24.dp))
     when {
+        neverRead && problem == null && state.refreshing -> Column(
+            Modifier.fillMaxWidth().padding(vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(Modifier.clearAndSetSemantics {})
+            Text(
+                "Loading your queue…",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+
+        neverRead -> {
+            EmptyState(
+                title = "Couldn't load your queue",
+                body = problem?.let(::readCause) ?: "The queue has not been read yet.",
+                icon = Icons.Filled.CloudOff,
+            )
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = onRetry, enabled = !state.refreshing, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.refreshing) "Trying again…" else "Try again")
+            }
+        }
+
+        state.nextJobsPage != null -> {
+            EmptyState(
+                title = "No waiting jobs so far",
+                body = "None of the jobs loaded here are waiting. Load more to see the rest.",
+                icon = Icons.Filled.PrintDisabled,
+            )
+        }
+
         showReleased -> {
             EmptyState(
                 title = "No jobs",
@@ -990,21 +1106,13 @@ private fun QueueEmpty(
             )
         }
 
-        state.stale && state.jobs.isEmpty() -> {
-            /*
-             * The empty state that is not really empty: there may well be jobs, but they are on a
-             * server this phone cannot reach right now, and nothing was ever cached to show instead.
-             */
+        // Empty as of the last read only. The card above gives the age and the retry.
+        state.stale -> {
             EmptyState(
-                title = "No cached queue",
-                body = "Mason Print could not reach ${state.host}, and there is no earlier queue to " +
-                    "show. Jobs you sent from another device stay invisible until the server answers.",
+                title = "Nothing was waiting",
+                body = "That was the last time the queue was read. Jobs sent since then will show after the next update.",
                 icon = Icons.Filled.CloudOff,
             )
-            Spacer(Modifier.height(12.dp))
-            FilledTonalButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                Text("Try again")
-            }
         }
 
         state.canPrint.not() -> {
@@ -1049,15 +1157,21 @@ private fun LoadMorePill(state: AppState, onLoadMore: () -> Unit) {
      */
     OutlinedButton(
         onClick = onLoadMore,
+        enabled = !state.loadingMoreJobs,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         shape = MasonPillShape,
     ) {
-        Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp))
+        if (state.loadingMoreJobs) {
+            CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+        } else {
+            Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp))
+        }
         Spacer(Modifier.width(8.dp))
         Text(
             // The server's `Count`, not a page size: the app does not get to promise "20 more" when the
             // page it was handed happened to be shorter.
-            state.jobsCount?.let { "Load more  ·  $it on the server" } ?: "Load more",
+            if (state.loadingMoreJobs) "Loading more jobs…"
+            else state.jobsCount?.let { "Load more  ·  $it on the server" } ?: "Load more",
             style = MaterialTheme.typography.labelLarge,
         )
     }
@@ -1071,14 +1185,31 @@ private fun LoadMorePill(state: AppState, onLoadMore: () -> Unit) {
  * `blocked` here is a wire fact, not a guess: GMU answered `-1` for the total, or the bulk cost call
  * came back with `JobRelease_JobsFailedCosting` inside an HTTP 200. Both mean "the server will not
  * release this", so the dialog says so before the walk rather than after.
+ *
+ * [preview] is null while the server is still being asked.
  */
 @Composable
 private fun EstimateDialog(
-    preview: CostPreview,
+    preview: CostPreview?,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
     onChargeTo: () -> Unit,
 ) {
+    if (preview == null) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Estimated cost") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+                    Text("Checking the price…", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        )
+        return
+    }
+    val unpriced = preview.reason != null || preview.blocked || preview.failed
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Estimated cost") },
@@ -1091,6 +1222,12 @@ private fun EstimateDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 when {
+                    preview.failure != null -> Text(
+                        readCause(preview.failure),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+
                     preview.reason != null -> Text(
                         preview.reason,
                         style = MasonType.monoSmall,
@@ -1125,8 +1262,8 @@ private fun EstimateDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = if (preview.reason != null || preview.blocked) onRetry else onDismiss) {
-                Text(if (preview.reason != null || preview.blocked) "Try again" else "OK")
+            TextButton(onClick = if (unpriced) onRetry else onDismiss) {
+                Text(if (unpriced) "Try again" else "OK")
             }
         },
         dismissButton = {

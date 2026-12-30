@@ -44,6 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
 
@@ -117,7 +120,13 @@ internal fun PrinterFilterScreen(state: AppState, onBack: () -> Unit) {
                         enabled = matchingCount > 0,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
-                        Text(if (matchingCount == 1) "Show 1 printer" else "Show $matchingCount printers")
+                        Text(
+                            when (matchingCount) {
+                                0 -> if (state.devices.isEmpty()) "No printers loaded yet" else "No printers match"
+                                1 -> "Show 1 printer"
+                                else -> "Show $matchingCount printers"
+                            },
+                        )
                     }
                 }
             }
@@ -221,8 +230,9 @@ private fun FilterRow(
     location: BuildingLocation? = null,
 ) {
     Surface(
+        selected = selected,
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
         shape = MaterialTheme.shapes.large,
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
         contentColor = if (selected) {

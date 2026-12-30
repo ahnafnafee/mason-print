@@ -2,4 +2,17 @@
 <resources>
     <string name="app_name">Mason Print</string>
     <string name="share_print_label">Print with Mason Print</string>
+
+    <!-- Upload notification. It can appear on the lock screen, so no text here takes a file name. -->
+    <string name="upload_channel_name">Uploads</string>
+    <string name="upload_channel_description">Progress while documents are sent to your print queue</string>
+    <string name="upload_title">Uploading document</string>
+    <string name="upload_title_batch">Uploading document %1$d of %2$d</string>
+    <string name="upload_opening">Preparing to send</string>
+    <string name="upload_percent">%1$d%% sent</string>
+    <string name="upload_bytes">%1$s sent</string>
+    <string name="upload_finishing">Sent. Waiting for the print server to confirm.</string>
+    <string name="upload_cancelling">Cancelling</string>
+    <string name="upload_cancel">Cancel</string>
+    <string name="upload_stop_waiting">Stop waiting</string>
 </resources>

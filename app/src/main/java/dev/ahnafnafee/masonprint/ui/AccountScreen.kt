@@ -67,12 +67,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -134,9 +137,18 @@ fun AccountScreen(
         if (state.transactions.isEmpty() && !state.loadingTransactions) session.loadTransactions()
     }
 
+    // The pull indicator answers a pull; every other read shows only the thin bar.
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(state.refreshing) { if (!state.refreshing) pulled = false }
+    val reload: () -> Boolean = {
+        if (historyTab) session.loadTransactions()
+        session.refresh()
+    }
+
     Scaffold(
         modifier = Modifier.imePadding(),
         topBar = {
+            Box {
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = { router.pop() }) {
@@ -159,17 +171,22 @@ fun AccountScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { session.refresh() }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh balance and queue")
+                    IconButton(onClick = { reload() }) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = if (state.refreshing) "Refreshing balance and queue" else "Refresh balance and queue",
+                        )
                     }
                 },
                 scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(),
             )
+            ReadingBar(visible = state.refreshing && !pulled)
+            }
         },
     ) { contentPadding ->
         PullToRefreshBox(
-            isRefreshing = state.busy != null,
-            onRefresh = { session.refresh() },
+            isRefreshing = pulled && state.refreshing,
+            onRefresh = { pulled = reload() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(contentPadding),
@@ -394,14 +411,14 @@ private fun BalanceCard(state: AppState, reduced: Boolean) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        color = if (state.stale) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (state.stale) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        color = if (state.balanceStale) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = if (state.balanceStale) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (state.stale) {
+            if (state.balanceStale) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(
                         Icons.Filled.CloudOff,
@@ -424,20 +441,24 @@ private fun BalanceCard(state: AppState, reduced: Boolean) {
                 style = MaterialTheme.typography.displayMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (state.stale) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                color = if (state.balanceStale) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                modifier = if (state.balanceText == null) {
+                    Modifier.semantics { contentDescription = "Balance not available" }
+                } else Modifier,
             )
 
             AnimatedVisibility(
-                visible = state.stale,
+                visible = state.balanceStale,
                 enter = fadeIn(if (reduced) snap() else MaterialTheme.motionScheme.defaultEffectsSpec()),
                 exit = fadeOut(if (reduced) snap() else MaterialTheme.motionScheme.fastEffectsSpec()),
             ) {
-                val age = humanDuration(System.currentTimeMillis() - state.loadedAt)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FactChip(icon = Icons.Filled.Schedule, label = "$age old", tone = MasonTone.Neutral)
+                // The only time on record is the queue's, so it says nothing when the balance alone failed.
+                val age = if (state.stale && state.loadedAt > 0L) humanDuration(rememberNow() - state.loadedAt) else null
+                Column(Modifier.announceChanges(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (age != null) FactChip(icon = Icons.Filled.Schedule, label = "$age old", tone = MasonTone.Neutral)
                     Text(
-                        "Cached $age ago. This is not the live balance. A job released since then " +
-                            "would have changed it.",
+                        "This is not the live balance. A job released since then would have changed it." +
+                            state.readFailure?.let { " " + it.shortReason() }.orEmpty(),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -456,7 +477,7 @@ private fun BalanceCard(state: AppState, reduced: Boolean) {
             }
 
             Text(
-                if (state.stale) purseOrderSentence(purses)
+                if (state.balanceStale) purseOrderSentence(purses)
                 else chargeTimingSentence + " " + purseOrderSentence(purses),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

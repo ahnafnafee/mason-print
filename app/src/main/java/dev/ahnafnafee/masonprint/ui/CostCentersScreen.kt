@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -187,7 +189,7 @@ fun CostCentersScreen(
                 mark = {
                     Icon(
                         if (state.costCenter == null) Icons.Filled.CheckCircle else Icons.Filled.AccountBalanceWallet,
-                        contentDescription = if (state.costCenter == null) "Selected" else null,
+                        contentDescription = null,
                         modifier = Modifier.size(20.dp),
                     )
                 },
@@ -239,7 +241,7 @@ fun CostCentersScreen(
                         mark = {
                             Icon(
                                 if (chosen) Icons.Filled.CheckCircle else Icons.Filled.BusinessCenter,
-                                contentDescription = if (chosen) "Selected" else null,
+                                contentDescription = null,
                                 modifier = Modifier.size(20.dp),
                             )
                         },
@@ -277,7 +279,7 @@ fun CostCentersScreen(
             )
             if (state.searchingCostCenters) {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier.fillMaxWidth().announceChanges(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -415,7 +417,7 @@ private fun SearchField(
             Box(
                 Modifier
                     .weight(1f)
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -486,7 +488,7 @@ private fun CostCenterCard(
             ) {
                 Icon(
                     if (selected) Icons.Filled.CheckCircle else Icons.Filled.BusinessCenter,
-                    contentDescription = if (selected) "Selected" else null,
+                    contentDescription = null,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -572,9 +574,7 @@ private fun ChargeCard(
                     else -> Modifier.border(1.dp, outline, shape)
                 },
             )
-            .then(
-                if (enabled) Modifier.clickable(onClick = onClick) else Modifier,
-            ),
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         shape = shape,
         color = if (selected) selectedContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface,

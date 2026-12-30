@@ -2,10 +2,26 @@
 
 package dev.ahnafnafee.masonprint.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
@@ -72,9 +88,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.BuildConfig
 import dev.ahnafnafee.masonprint.core.AppState
+import dev.ahnafnafee.masonprint.core.AuthAttempt
 import dev.ahnafnafee.masonprint.data.model.Sso
 import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
 import dev.ahnafnafee.masonprint.data.net.PharosFailure
+import dev.ahnafnafee.masonprint.data.net.PharosTarget
+import dev.ahnafnafee.masonprint.data.net.isSha256Fingerprint
+import kotlinx.coroutines.delay
 
 /**
  * The three screens that exist before a queue does: what server, do I trust it, and who are you.
@@ -86,12 +106,79 @@ import dev.ahnafnafee.masonprint.data.net.PharosFailure
  * does not exactly invite comparison.
  */
 
-/** Boot and mid-flight wait. Expressive makes a wait something to look at, not something to stare through. */
+/** Milliseconds since [startedAt] (`SystemClock.elapsedRealtime()`), updated once a second. */
 @Composable
-internal fun Waiting(label: String) {
+private fun rememberElapsedMs(startedAt: Long?): Long {
+    val elapsed by produceState(0L, startedAt) {
+        value = 0L
+        if (startedAt == null) return@produceState
+        while (true) {
+            value = SystemClock.elapsedRealtime() - startedAt
+            delay(1_000)
+        }
+    }
+    return elapsed
+}
+
+/** What to say about a network wait that runs long. On campus Wi-Fi an unaccepted sign-in page is the usual cause. */
+internal fun slowHint(elapsedMs: Long, host: String): String? = when {
+    elapsedMs >= 20_000 ->
+        "Still no answer from $host. Check your connection. On campus or public Wi-Fi, open a browser " +
+            "in case the network wants you to sign in first."
+    elapsedMs >= 8_000 -> "This is taking longer than usual."
+    else -> null
+}
+
+/** Seconds waited, once there are enough to matter. Silent to TalkBack, which would read every tick. */
+@Composable
+private fun ElapsedText(elapsedMs: Long) {
+    if (elapsedMs < 3_000) return
+    Text(
+        "${elapsedMs / 1_000} s",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.clearAndSetSemantics {},
+    )
+}
+
+/** Always composed, because TalkBack announces a change inside a live region and not its arrival. */
+@Composable
+private fun SlowHint(hint: String?, textAlign: TextAlign = TextAlign.Start) {
+    Box(
+        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.Center,
+    ) {
+        hint?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = textAlign,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * Boot, restore and sign-out wait. Expressive makes a wait something to look at, not something to
+ * stare through. [onCancel] also takes the system Back button; [host] turns on the slow-network hints.
+ */
+@Composable
+internal fun Waiting(
+    label: String,
+    detail: String? = null,
+    startedAt: Long? = null,
+    host: String? = null,
+    onShowSavedQueue: (() -> Unit)? = null,
+    onCancel: (() -> Unit)? = null,
+    cancelLabel: String = "Cancel",
+) {
+    BackHandler(enabled = onCancel != null) { onCancel?.invoke() }
+    val elapsed = rememberElapsedMs(startedAt)
     Column(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
@@ -102,25 +189,101 @@ internal fun Waiting(label: String) {
             Column(
                 Modifier.padding(horizontal = 34.dp, vertical = 30.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 CircularProgressIndicator(modifier = Modifier.size(44.dp), strokeWidth = 4.dp)
-                Spacer(Modifier.height(16.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                detail?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                ElapsedText(elapsed)
             }
+        }
+        if (host != null) SlowHint(slowHint(elapsed, host), TextAlign.Center)
+        if (onShowSavedQueue != null) {
+            FilledTonalButton(
+                onClick = onShowSavedQueue,
+                shape = MasonPillShape,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Show my saved queue") }
+        }
+        if (onCancel != null) {
+            TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text(cancelLabel) }
         }
     }
 }
 
+/** [Waiting] for a form: stands in for the main button, so what was typed stays readable. */
+@Composable
+private fun InlineWait(label: String, attempt: AuthAttempt, onCancel: () -> Unit) {
+    BackHandler(onBack = onCancel)
+    val elapsed = rememberElapsedMs(attempt.startedAt)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            ElapsedText(elapsed)
+            OutlinedButton(onClick = onCancel, shape = MasonPillShape) { Text("Cancel") }
+        }
+        SlowHint(slowHint(elapsed, attempt.host))
+    }
+}
+
+/** Documents shared from another app before anyone signed in. */
+@Composable
+private fun WaitingDocuments(count: Int) {
+    if (count <= 0) return
+    NoteCard(
+        title = if (count == 1) "1 document is waiting" else "$count documents are waiting",
+        body = "Sign in to add ${if (count == 1) "it" else "them"} to your queue.",
+        icon = Icons.Filled.Print,
+    )
+}
+
+/** A web sign-in is only being checked in the background, so it never holds up the form. */
+private val AppState.formReady: Boolean
+    get() = busy == null || auth?.kind == AuthAttempt.Kind.WebSession
+
 // ------------------------------------------------------------------ 1. connect
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ConnectScreen(
     state: AppState,
     onConnect: (String) -> Unit,
+    onCancel: () -> Unit,
     onOpenPrintCenter: () -> Unit,
     canOpenPrintCenter: Boolean = false,
+    waitingDocuments: Int = 0,
 ) {
     var host by rememberSaveable { mutableStateOf(state.host.ifBlank { BuildConfig.GMU_HOST }) }
+    val attempt = state.auth?.takeIf { it.kind == AuthAttempt.Kind.Connecting }
+    val canSubmit = host.isNotBlank() && state.formReady
+    val submit: () -> Unit = { if (canSubmit) onConnect(host) }
+    // The configured list can name one server twice, with and without its default port.
+    val suggestions = remember {
+        BuildConfig.SUGGESTED_HOSTS.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .distinctBy { PharosTarget.parse(it)?.displayHost ?: it }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -143,6 +306,8 @@ internal fun ConnectScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
+        WaitingDocuments(waitingDocuments)
+
         OutlinedTextField(
             value = host,
             onValueChange = { host = it },
@@ -151,40 +316,60 @@ internal fun ConnectScreen(
                 Text("Enter your campus print server or paste its Print Center link.")
             },
             singleLine = true,
+            readOnly = attempt != null,
             shape = MaterialTheme.shapes.medium,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, keyboardType = KeyboardType.Uri),
-            keyboardActions = KeyboardActions(onGo = { if (host.isNotBlank() && state.busy == null) onConnect(host) }),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Go,
+            ),
+            keyboardActions = KeyboardActions(onGo = { submit() }),
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Button(
-            onClick = { onConnect(host) },
-            enabled = host.isNotBlank() && state.busy == null,
-            shape = MasonPillShape,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-        ) {
-            Text(if (state.busy != null) "Contacting…" else "Connect")
-        }
-
         // The stock app hard-coded its server with no way to change it, which is why a student whose
         // campus used a different host could not use the app at all.
-        Text(
-            "Suggestions: " + BuildConfig.SUGGESTED_HOSTS.split(',').joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Suggested",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            suggestions.forEach { suggestion ->
+                AssistChip(
+                    onClick = { host = suggestion },
+                    enabled = attempt == null,
+                    label = { Text(suggestion) },
+                )
+            }
+        }
 
-        FailureSummary(state.failure)
+        FailureSummary(state.failure, onRetry = if (canSubmit) submit else null)
+
+        if (attempt == null) {
+            Button(
+                onClick = submit,
+                enabled = canSubmit,
+                shape = MasonPillShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            ) { Text("Connect") }
+        } else {
+            InlineWait("Contacting ${attempt.host}", attempt, onCancel)
+        }
 
         if (canOpenPrintCenter) {
-        OutlinedButton(onClick = onOpenPrintCenter, modifier = Modifier.fillMaxWidth()) {
-            Text("Sign in through the Print Center instead")
-        }
-        Text(
-            "Needed only if your campus requires single sign-on (CAS/MFA) that this app cannot complete natively.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+            OutlinedButton(onClick = onOpenPrintCenter, enabled = attempt == null, modifier = Modifier.fillMaxWidth()) {
+                Text("Sign in through the Print Center instead")
+            }
+            Text(
+                "Needed only if your campus requires single sign-on (CAS/MFA) that this app cannot complete natively.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -264,9 +449,17 @@ internal fun CertPrompt(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            val approvable = tls != null && tls.host.isNotBlank() && tls.fingerprint.isSha256Fingerprint()
+            if (tls != null && !approvable) {
+                Text(
+                    "No certificate was received, so there is nothing to approve. Go back and try again.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
             Button(
                 onClick = onTrust,
-                enabled = tls != null,
+                enabled = approvable,
                 shape = MasonPillShape,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) { Text("Trust this certificate") }
@@ -289,20 +482,41 @@ private fun MasonWordmark() {
 
 // ------------------------------------------------------------------ 3. sign in
 
+/**
+ * [password] belongs to the caller, which keeps it in memory only: it has to outlive a trip to Help
+ * or the certificate prompt, and must never reach a saved-state Bundle.
+ */
 @Composable
 internal fun SignInScreen(
     state: AppState,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    initialUser: String,
+    canRemember: Boolean,
     onSignIn: (username: String, password: String, remember: Boolean) -> Unit,
+    onCancel: () -> Unit,
+    onChangeServer: () -> Unit,
     onOpenPrintCenter: () -> Unit,
     onHelp: () -> Unit,
     canOpenPrintCenter: Boolean,
+    waitingDocuments: Int = 0,
 ) {
-    var user by rememberSaveable { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
+    var user by rememberSaveable { mutableStateOf(initialUser) }
     var rememberMe by rememberSaveable { mutableStateOf(true) }
     // Not rememberSaveable: a revealed password must not survive the app going to the background.
     var showPass by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { showPass = false }
+
+    val attempt = state.auth?.takeIf { it.kind == AuthAttempt.Kind.SigningIn }
+    val signingIn = attempt != null
+    val keepSignedIn = rememberMe && canRemember
+    val canSubmit = user.isNotBlank() && password.isNotEmpty() && state.formReady
+    val submit: () -> Unit = { if (canSubmit) onSignIn(user.trim(), password, keepSignedIn) }
+
+    val rejection = state.failure as? PharosFailure.Unauthenticated
+    val passwordFocus = remember { FocusRequester() }
+    val retype = rejection != null && password.isEmpty()
+    LaunchedEffect(retype) { if (retype) passwordFocus.requestFocus() }
 
     Column(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -320,8 +534,12 @@ internal fun SignInScreen(
                 state.host + if (state.apiVersion != null) "  ·  API ${state.apiVersion}" else "",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
+            TextButton(onClick = onChangeServer, enabled = !signingIn) { Text("Change server") }
         }
+
+        WaitingDocuments(waitingDocuments)
 
         /*
          * Two sentences of orientation. This is the first screen a student ever sees, and until now
@@ -354,10 +572,20 @@ internal fun SignInScreen(
             value = user,
             onValueChange = { user = it },
             label = { Text("Mason username") },
+            supportingText = if ('@' in user) {
+                { Text("Use only the part before the @.") }
+            } else null,
             singleLine = true,
+            readOnly = signingIn,
             shape = MaterialTheme.shapes.medium,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Email,
+                imeAction = ImeAction.Next,
+            ),
+            keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }),
+            modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username },
         )
         /*
          * `KeyboardType.Password` only tells the keyboard what to do. Without a visualTransformation
@@ -366,10 +594,15 @@ internal fun SignInScreen(
          * deliberately — which is the point of the control.
          */
         OutlinedTextField(
-            value = pass,
-            onValueChange = { pass = it },
+            value = password,
+            onValueChange = onPasswordChange,
             label = { Text("Password") },
+            supportingText = if (rejection != null) {
+                { Text(rejection.headline(), Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            } else null,
+            isError = rejection != null,
             singleLine = true,
+            readOnly = signingIn,
             shape = MaterialTheme.shapes.medium,
             visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
@@ -380,34 +613,65 @@ internal fun SignInScreen(
                     )
                 }
             },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, keyboardType = KeyboardType.Password),
-            keyboardActions = KeyboardActions(
-                onDone = { if (user.isNotBlank() && pass.isNotEmpty() && state.busy == null) onSignIn(user.trim(), pass, rememberMe) },
+            keyboardOptions = KeyboardOptions(
+                autoCorrectEnabled = false,
+                keyboardType = KeyboardType.Password,
+                imeAction = ImeAction.Done,
             ),
-            modifier = Modifier.fillMaxWidth(),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(passwordFocus)
+                .semantics { contentType = ContentType.Password },
         )
-        Row(Modifier.fillMaxWidth().toggleable(value = rememberMe, role = Role.Checkbox, onValueChange = { rememberMe = it }), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = rememberMe, onCheckedChange = null)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                value = keepSignedIn,
+                enabled = canRemember && !signingIn,
+                role = Role.Checkbox,
+                onValueChange = { rememberMe = it },
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = keepSignedIn, onCheckedChange = null, enabled = canRemember && !signingIn)
+            Spacer(Modifier.width(8.dp))
             Text("Keep me signed in", style = MaterialTheme.typography.bodyMedium)
         }
         Text(
             // Was: "sends KeepMeLoggedIn=yes, exactly like the vendor app". A student is not choosing
             // a query parameter, and has never seen the vendor app. What they are choosing is whether
             // to type the password again next week.
-            if (rememberMe) "Your password is saved in encrypted storage on this phone to restore your session."
-            else "Your password will not be saved. You will need to sign in again after restarting the app.",
+            when {
+                !canRemember -> "Secure storage is not working on this phone, so your password cannot be saved. " +
+                    "You will need to sign in each time you open the app."
+                rememberMe -> "Your password is saved in encrypted storage on this phone to restore your session."
+                else -> "Your password will not be saved. You will need to sign in again after restarting the app."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Button(
-            onClick = { onSignIn(user.trim(), pass, rememberMe) },
-            enabled = user.isNotBlank() && pass.isNotEmpty() && state.busy == null,
-            shape = MasonPillShape,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-        ) { Text(if (state.busy != null) "Signing in…" else "Sign in") }
+        // A rejected password is reported on its own field.
+        if (rejection == null) FailureSummary(state.failure, onRetry = if (canSubmit) submit else null)
 
-        FailureSummary(state.failure)
+        if (attempt == null) {
+            Button(
+                onClick = submit,
+                enabled = canSubmit,
+                shape = MasonPillShape,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            ) { Text("Sign in") }
+        } else {
+            InlineWait("Signing in", attempt, onCancel)
+        }
+        if (state.auth?.kind == AuthAttempt.Kind.WebSession) {
+            Text(
+                "Checking your web sign-in…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
 
         /*
          * The web portal, offered up front rather than only after a failure.
@@ -422,6 +686,7 @@ internal fun SignInScreen(
             OrDivider()
             FilledTonalButton(
                 onClick = onOpenPrintCenter,
+                enabled = !signingIn,
                 shape = MasonPillShape,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) {
@@ -430,10 +695,10 @@ internal fun SignInScreen(
             }
             Text(
                 if (single) {
-                    "Opens the university's own sign-in page inside this app. Use it if the form above " +
-                        "will not take your password."
+                    "Opens the university's own sign-in page inside this app. Finish there and Mason Print " +
+                        "signs in too."
                 } else {
-                    "Opens the university's own print page inside this app."
+                    "Opens the university's own print page inside this app. Sign in there and Mason Print signs in too."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -485,14 +750,17 @@ private fun Rule(modifier: Modifier) {
  * failures by *exception class name* to a fixed Android string resource, so a 413 that arrived with
  * "the document exceeds the 50 MB limit" in the body was shown as "Upload failed"
  * (docs/FINDINGS.md §11) — the single change with the biggest effect on support load.
+ *
+ * [onRetry] is offered only for a failure that trying again could fix.
  */
 @Composable
-fun FailureSummary(failure: PharosFailure?) {
+fun FailureSummary(failure: PharosFailure?, onRetry: (() -> Unit)? = null, onDismiss: (() -> Unit)? = null) {
     if (failure == null) return
     Card(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -504,12 +772,20 @@ fun FailureSummary(failure: PharosFailure?) {
             failure.detailLine()?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
             }
-            if (failure.retryable) {
+            val retry = onRetry?.takeIf { failure.retryable }
+            if (failure.retryable && retry == null) {
                 Text(
                     "This one is usually temporary. Try again.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
+            }
+            if (retry != null || onDismiss != null) {
+                val ink = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    retry?.let { TextButton(onClick = it, colors = ink) { Text("Try again") } }
+                    onDismiss?.let { TextButton(onClick = it, colors = ink) { Text("Dismiss") } }
+                }
             }
         }
     }

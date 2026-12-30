@@ -1,5 +1,6 @@
 package dev.ahnafnafee.masonprint.ui
 
+import dev.ahnafnafee.masonprint.core.QueueCheck
 import dev.ahnafnafee.masonprint.core.ReleaseOutcome
 import dev.ahnafnafee.masonprint.core.RefusedJob
 import dev.ahnafnafee.masonprint.data.net.PharosFailure
@@ -76,6 +77,38 @@ class ReleaseReportTest {
         assertTrue(text, text.contains("unconfirmed 2"))
         assertFalse(text, text.contains("Refused:"))
         assertFalse(text, text.contains("Not charged"))
+    }
+
+    @Test
+    fun `an unanswered job says what the queue shows, and never that it printed`() {
+        val lines = (QueueCheck.entries + null).map { queueVerdict(it, mayHaveLanded = true) }
+        assertEquals("each state reads differently", 4, lines.map { it.chip }.toSet().size)
+        lines.forEach {
+            assertFalse(it.line, it.line.contains("printed"))
+            assertFalse(it.line, it.line.contains("was released"))
+        }
+        assertEquals(queueVerdict(QueueCheck.Unknown, true), queueVerdict(null, true))
+    }
+
+    @Test
+    fun `a release the server turned down is not called unconfirmed`() {
+        assertEquals("Not released", queueVerdict(QueueCheck.Checking, mayHaveLanded = false).chip)
+        assertEquals("Not released", queueVerdict(QueueCheck.StillWaiting, mayHaveLanded = false).chip)
+        // Gone from the queue anyway: something else released it, so do not invite another try.
+        assertEquals("No longer waiting", queueVerdict(QueueCheck.NoLongerWaiting, mayHaveLanded = false).chip)
+    }
+
+    @Test
+    fun `the report carries the queue check and does not repeat an old balance as new`() {
+        val lost = partial.copy(
+            released = emptyList(),
+            refused = listOf(RefusedJob("notes.pdf", null, null, "/printjobs/1", QueueCheck.NoLongerWaiting)),
+            balanceAfter = "$12.00",
+            transport = PharosFailure.Timeout(writePhase = false),
+        )
+        val text = releaseReportText(lost, "h", null, ::nameFromLocation)
+        assertTrue(text, text.contains("- notes.pdf: No longer waiting."))
+        assertTrue(text, text.contains("Balance: \$12.00 → —"))
     }
 
     @Test
