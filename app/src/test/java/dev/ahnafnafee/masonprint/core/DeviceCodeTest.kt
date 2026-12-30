@@ -108,6 +108,28 @@ class DeviceCodeTest {
     }
 
     @Test
+    fun gmuStickerNameMatchesDeviceWhoseLocationIsAPath() {
+        // GMU: Location is `/devices/316`, the sticker carries the Name `FX-ENG4-LOBBY-5840`.
+        val gmu = device("/devices/316", name = "FX-ENG4-LOBBY-5840")
+        val devices = listOf(device("/devices/17", name = "FX-HRZ2-LOBBY-3935"), gmu)
+        val shapes = listOf(
+            "FX-ENG4-LOBBY-5840",
+            "fx-eng4-lobby-5840",
+            "https://mobileprint.gmu.edu/MyPrintCenter/#code=FX-ENG4-LOBBY-5840",
+            "https://mobileprint.gmu.edu/release?printer=FX-ENG4-LOBBY-5840&x=1",
+            "https://mobileprint.gmu.edu/PharosAPI/devices/316",
+            "/devices/316",
+            "316",
+        )
+        for (shape in shapes) {
+            val raw = shape
+            val token = deviceTokenFromQr(raw)!!
+            val hit = devices.firstOrNull { it.matchesToken(token) } ?: devices.firstOrNull { it.matchesToken(raw) }
+            assertEquals("scan of $shape picked the wrong printer", "/devices/316", hit?.location)
+        }
+    }
+
+    @Test
     fun shortPanelCodeIsPlausible() {
         // GMU's station screen prints a four-digit code under "Release code".
         assertTrue(isPlausibleDeviceToken("4821"))
@@ -160,9 +182,9 @@ class DeviceCodeTest {
         assertFalse(sentence, sentence.contains(long))
     }
 
-    private fun device(location: String, assetTag: String? = null) = Device(
+    private fun device(location: String, assetTag: String? = null, name: String? = null) = Device(
         location = location,
-        name = null,
+        name = name,
         make = null,
         model = null,
         assetTag = assetTag,

@@ -627,15 +627,28 @@ data class Device(
             location.takeIf { it != label },
         ).joinToString(" · ")
 
-    /** QR text may be the bare Location, a URL ending in it, or an asset tag. */
+    /**
+     * QR text may be the bare Location, its numeric id, the station name printed on the sticker
+     * (GMU's Location is `/devices/316` while the sticker reads `FX-ENG4-LOBBY-5840`), an asset tag,
+     * a serial, or a URL carrying any of those as a path segment or parameter value.
+     */
     fun matchesToken(token: String): Boolean {
         val t = token.trim().trimEnd('/')
         if (t.isEmpty()) return false
-        if (t.equals(location, true)) return true
-        if (t.substringAfterLast('/').equals(location, true)) return true
-        assetTag?.let { if (t.equals(it, true)) return true }
-        serialNumber?.let { if (t.equals(it, true)) return true }
-        return false
+        val ids = listOfNotNull(
+            location.trim().trimEnd('/').takeIf { it.isNotEmpty() },
+            location.trim().trimEnd('/').substringAfterLast('/').takeIf { it.isNotEmpty() },
+            name?.trim()?.takeIf { it.isNotEmpty() },
+            assetTag?.trim()?.takeIf { it.isNotEmpty() },
+            serialNumber?.trim()?.takeIf { it.isNotEmpty() },
+        )
+        val decoded = runCatching { java.net.URLDecoder.decode(t, "UTF-8") }.getOrDefault(t)
+        val candidates = buildList {
+            add(t)
+            add(decoded)
+            addAll(decoded.split('/', '?', '&', '=', '#').map { it.trim() }.filter { it.isNotEmpty() })
+        }
+        return candidates.any { c -> ids.any { it.equals(c, ignoreCase = true) } }
     }
 
     companion object {

@@ -388,7 +388,7 @@ fun ReleaseScreen(
                         if (token == null) {
                             notFound = raw.trim()
                         } else {
-                            val hit = findToken(token)
+                            val hit = findToken(token) ?: findToken(raw)
                             if (hit != null) {
                                 ReleaseHandoff.openedFromCode = true
                                 pick(hit)
@@ -670,6 +670,11 @@ private fun ScanTab(
     // docs/FINDINGS.md §8.5). Decoding is on-device, so this works with no signal; what the scan
     // then does — `GET /devices/{id}` — needs the network like everything else in the app.
     PrinterCodeScanner(onScan = onScan, modifier = Modifier.padding(top = 2.dp))
+    // Directly under the camera: below the manual field it sat off-screen, so a scan that matched
+    // nothing looked like a scan that did nothing.
+    if (notFound != null) {
+        NotFoundCodeCard(code = notFound, onAskServer = onAskServer, onList = onClearNotFound.merge(onList))
+    }
     Text(
         "Every printer has a square code on its label. Scanning it picks the printer so you do not " +
             "have to read a model number off the front of it.",
@@ -694,10 +699,6 @@ private fun ScanTab(
         enabled = pasted.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Find this printer") }
-
-    if (notFound != null) {
-        NotFoundCodeCard(code = notFound, onAskServer = onAskServer, onList = onClearNotFound.merge(onList))
-    }
 }
 
 @Composable
