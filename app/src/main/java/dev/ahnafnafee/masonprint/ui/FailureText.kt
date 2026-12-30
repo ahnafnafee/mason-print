@@ -25,6 +25,9 @@ fun PharosFailure.headline(): String = when (this) {
     is PharosFailure.Offline -> "Nothing answered at that address"
     is PharosFailure.Timeout -> if (writePhase) "The upload is taking too long" else "The print server took too long to answer"
     is PharosFailure.TlsNotTrusted -> "Unrecognised certificate for $host"
+    is PharosFailure.TlsFailed -> summary
+    is PharosFailure.SourceUnreadable -> "Couldn't read $fileName on this phone"
+    is PharosFailure.Cancelled -> if (afterSend) "Stopped waiting for the print server" else "Upload cancelled"
     is PharosFailure.NotAPharosServer -> "That address is not a Pharos print server"
     is PharosFailure.Unknown -> "Something unexpected happened"
 }
@@ -52,11 +55,33 @@ fun PharosFailure.detailLine(): String? = when (this) {
     is PharosFailure.Offline ->
         "Nothing came back from the address you entered. Check the spelling, and check that you are " +
             "on the campus network or VPN. This server is usually not reachable from outside."
-    is PharosFailure.Timeout -> if (writePhase) null else "The server may be busy; your document was probably not accepted."
+    is PharosFailure.Timeout -> if (writePhase) null
+    else "The server may be busy. If you were sending or releasing a document, check the queue before trying again."
     is PharosFailure.TlsNotTrusted -> "$fingerprint\n${subject ?: ""}".trim()
+    is PharosFailure.TlsFailed -> detail
+    is PharosFailure.SourceUnreadable -> listOfNotNull(
+        "The app that shared it may have withdrawn access, or the file was moved. Share it again.",
+        detail?.takeIf { it.isNotBlank() },
+    ).joinToString("\n")
+    is PharosFailure.Cancelled ->
+        if (afterSend) "The whole file had been sent, so it may still appear in the queue." else null
     is PharosFailure.NotAPharosServer -> detail
     is PharosFailure.Unknown -> throwable.toString()
 }?.takeIf { it.isNotBlank() }
+
+/**
+ * [detailLine] for the upload card, where advice about the address the user typed is wrong.
+ * [ambiguous] = every byte had left the phone, so the document may already be in the queue.
+ */
+internal fun uploadDetailLine(
+    failure: PharosFailure,
+    ambiguous: Boolean = failure is PharosFailure.Timeout && !failure.writePhase,
+): String? = when {
+    ambiguous -> "The whole file left this phone before the connection ended, so it may already be in the queue."
+    failure is PharosFailure.Offline -> "The connection dropped during the upload."
+    failure is PharosFailure.Timeout && failure.writePhase -> "The connection stopped accepting data before the whole file was sent."
+    else -> failure.detailLine()
+}
 
 /** The status code, when the failure carries one — shown in Diagnostics, never in a headline. */
 val PharosFailure.statusForLog: Int?

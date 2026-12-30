@@ -16,6 +16,7 @@ class MasonPrintApp : Application() {
     override fun onCreate() {
         super.onCreate()
         graph = AppGraph(this)
+        graph.start()
         // Deliberately not StrictMode or a crash handler: the useful failure information for this
         // app is which request happened in which order, and MpLog already carries that.
         MpLog.info("app", "Mason Print ${BuildConfig.VERSION_NAME} starting (debug=${BuildConfig.DEBUG})")

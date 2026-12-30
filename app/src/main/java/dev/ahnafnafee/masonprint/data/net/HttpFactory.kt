@@ -2,11 +2,15 @@ package dev.ahnafnafee.masonprint.data.net
 
 import dev.ahnafnafee.masonprint.BuildConfig
 import dev.ahnafnafee.masonprint.core.MpLog
+import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -20,7 +24,16 @@ class HttpComponents(
     val trustManager: X509TrustManager,
     val tofu: TofuTrustManager,
     val cookieJar: PersistentCookieJar,
-)
+) {
+    /**
+     * Drop idle sockets when the default network changes, so the next request dials on the network
+     * the phone is using now. Calls in flight, the long-poll included, are left alone.
+     */
+    suspend fun evictIdleConnections() = withContext(Dispatchers.IO) {
+        api.connectionPool.evictAll()
+        upload.connectionPool.evictAll()
+    }
+}
 
 object HttpFactory {
 
@@ -31,11 +44,15 @@ object HttpFactory {
      */
     val userAgent: String =
         "MasonPrint/${BuildConfig.VERSION_NAME} (Android ${android.os.Build.VERSION.RELEASE}; ${android.os.Build.MODEL})"
+            // OkHttp rejects a header value outside printable ASCII, which would fail every request.
+            .map { if (it in ' '..'~') it else '?' }.joinToString("")
 
     /**
-     * Plain REST timeouts are 30 s end to end. Uploads get a 10-minute write budget because a
-     * 45 MB scan on campus Wi-Fi genuinely takes that long, and the stock app's single 30 s
-     * timeout turned those into "upload failed" for no reason (CLONE-PLAN §4.4, U4).
+     * Plain REST calls fail on a specific socket timeout first; the 45 s call timeout is the
+     * backstop. Uploads have no total budget, because a 45 MB scan on campus Wi-Fi genuinely takes
+     * minutes and the stock app's single 30 s timeout turned those into "upload failed" for no
+     * reason (CLONE-PLAN §4.4, U4). OkHttp applies write and read timeouts per I/O operation, so
+     * the upload values limit a *stall*, not the size of the document.
      */
     fun build(
         cookieJar: PersistentCookieJar,
@@ -43,6 +60,8 @@ object HttpFactory {
         onApiVersion: (String?) -> Unit,
         logging: Boolean = BuildConfig.DEBUG,
     ): HttpComponents {
+        // Older builds could store an approval for a certificate nobody was shown.
+        trusts.revoke("", "unavailable")
         val platform = platformTrustManager()
         val tofu = TofuTrustManager(platform, trusts)
         val sslContext = SSLContext.getInstance("TLS").apply {
@@ -52,10 +71,19 @@ object HttpFactory {
         val base = OkHttpClient.Builder()
             .cookieJar(cookieJar)
             .sslSocketFactory(sslContext.socketFactory, platform)
-            .callTimeout(30, TimeUnit.SECONDS)
-            .connectTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .addInterceptor { chain ->
+                // Must stay first: OkHttp rethrows a non-IOException on its own thread and kills the app.
+                try {
+                    chain.proceed(chain.request())
+                } catch (e: RuntimeException) {
+                    throw IOException("Request failed inside the app (${e.javaClass.simpleName})", e)
+                }
+            }
             .addInterceptor { chain ->
                 // The handshake happens inside `chain.proceed`, so the host has to be published
                 // before it — TofuTrustManager needs it to key the approval list.
@@ -102,7 +130,12 @@ object HttpFactory {
 
         val api = base.build()
         val upload = api.newBuilder()
-            .writeTimeout(600, TimeUnit.SECONDS)
+            // A one-shot body cannot recover from a stale pooled socket, so always start on a fresh one.
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.MINUTES))
+            // A redirected POST becomes a GET of some login page that answers 200: a false success.
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .writeTimeout(60, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .build()

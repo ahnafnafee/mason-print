@@ -1,12 +1,14 @@
 package dev.ahnafnafee.masonprint.data.net
 
 import android.os.ParcelFileDescriptor
-import java.io.FileInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.URLEncoder
 import java.util.Base64
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody
 import okio.BufferedSink
 
@@ -137,6 +139,13 @@ data class Credentials(
     }
 }
 
+/** The document could not be read on this phone. An `IOException`, so OkHttp reports it safely. */
+class UploadSourceUnreadable(val fileName: String, cause: Throwable) :
+    IOException("Cannot read $fileName (${cause.javaClass.simpleName}: ${cause.message})", cause)
+
+/** Progress value meaning "bytes are moving, but the provider never reported a size". */
+const val UnknownUploadFraction = -1f
+
 /**
  * A document to upload, held as a *re-openable* handle rather than bytes.
  *
@@ -144,43 +153,66 @@ data class Credentials(
  * after a transient failure possible without asking the user to pick the file again — the stock
  * app lost the pending upload on failure (`PendingFileUpload = null` in several error paths).
  */
-class UploadSource(
+open class UploadSource(
     val fileName: String,
     val mimeType: String,
     val sizeBytes: Long,
+    /** Set when a durable pending-upload entry backs this source. */
+    val pendingId: String? = null,
     private val opener: () -> ParcelFileDescriptor,
 ) {
     val extension: String get() = fileName.substringAfterLast('.', "").lowercase()
 
-    fun toRequestBody(onProgress: (Float) -> Unit): RequestBody = object : RequestBody() {
-        override fun contentType() = mimeType.toMediaType()
+    /** Overridable because JVM tests have no real [ParcelFileDescriptor]. */
+    protected open fun openStream(): InputStream = ParcelFileDescriptor.AutoCloseInputStream(opener())
 
-        override fun contentLength(): Long = if (sizeBytes > 0) sizeBytes else -1L
+    /** OkHttp rethrows anything but an `IOException` on its own thread, which kills the app. */
+    private inline fun <T> reading(block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        throw UploadSourceUnreadable(fileName, e)
+    } catch (e: RuntimeException) {
+        throw UploadSourceUnreadable(fileName, e)
+    }
 
-        // Re-openable, so OkHttp may retry. The opener is only called from OkHttp's writer
-        // thread, which is also the only place a progress callback is allowed to fire.
-        override fun isOneShot(): Boolean = false
+    /**
+     * Both callbacks fire on OkHttp's writer thread: [onHeartbeat] with the bytes written so far
+     * after every chunk, [onProgress] every 256 KB with a fraction or [UnknownUploadFraction].
+     */
+    fun toRequestBody(onHeartbeat: (Long) -> Unit = {}, onProgress: (Float) -> Unit): RequestBody {
+        val type = mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+        return object : RequestBody() {
+            override fun contentType() = type
 
-        override fun writeTo(sink: BufferedSink) {
-            val total = if (sizeBytes > 0) sizeBytes else -1L
-            var written = 0L
-            var lastReport = 0L
-            opener().use { pfd ->
-                FileInputStream(pfd.fileDescriptor).use { input ->
+            override fun contentLength(): Long = if (sizeBytes > 0) sizeBytes else -1L
+
+            // Re-openable, but a silent re-send can create a second job. Retrying is the user's call.
+            override fun isOneShot(): Boolean = true
+
+            override fun writeTo(sink: BufferedSink) {
+                val total = contentLength()
+                var written = 0L
+                var lastReport = 0L
+                reading { openStream() }.use { input ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
-                        val n = input.read(buffer)
+                        val n = reading { input.read(buffer) }
                         if (n < 0) break
                         sink.write(buffer, 0, n)
                         written += n
-                        if (total > 0 && written - lastReport >= 256 * 1024) {
+                        onHeartbeat(written)
+                        if (written - lastReport >= 256 * 1024) {
                             lastReport = written
-                            onProgress((written.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                            // Capped below 1, which is reserved for "everything has been written".
+                            onProgress(
+                                if (total > 0) (written.toFloat() / total.toFloat()).coerceIn(0f, 0.999f)
+                                else UnknownUploadFraction,
+                            )
                         }
                     }
                 }
+                onProgress(1f)
             }
-            onProgress(1f)
         }
     }
 }

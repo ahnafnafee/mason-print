@@ -23,11 +23,13 @@ object UploadFactory {
     fun fromUri(context: Context, uri: Uri): UploadSource? {
         val name = displayName(context, uri) ?: uri.lastPathSegment?.substringAfterLast('/') ?: "document"
         val declared = querySize(context, uri)
+        // The source outlives the screen that made it, so it must not hold an Activity.
+        val resolver = context.applicationContext.contentResolver
 
         val opener: () -> android.os.ParcelFileDescriptor = {
             // Kept in a field so a close race during cancellation cannot leave the descriptor
             // unreachable while OkHttp is still writing.
-            context.contentResolver.openFileDescriptor(uri, "r")
+            resolver.openFileDescriptor(uri, "r")
                 ?: throw java.io.FileNotFoundException("Cannot open $uri")
         }
 
@@ -39,7 +41,7 @@ object UploadFactory {
 
         val extension = name.substringAfterLast('.', "")
         val mime = MimeTypes.forExtension(extension)
-            ?: context.contentResolver.getType(uri)
+            ?: runCatching { resolver.getType(uri) }.getOrNull()
             ?: "application/octet-stream"
 
         return UploadSource(

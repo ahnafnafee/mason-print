@@ -2,6 +2,7 @@ package dev.ahnafnafee.masonprint.core
 
 import dev.ahnafnafee.masonprint.data.model.humanBytes
 import dev.ahnafnafee.masonprint.data.net.PharosFailure
+import dev.ahnafnafee.masonprint.data.net.UnknownUploadFraction
 import dev.ahnafnafee.masonprint.data.net.UploadSource
 
 /**
@@ -58,8 +59,16 @@ internal fun sendingLabel(fileName: String, index: Int, total: Int): String =
  * report a size and several report −1. So the words must say which document the bar belongs to —
  * otherwise "60%" reads as 60% of the four files the user just picked, and the fourth one arrives
  * while they thought it had already gone.
+ *
+ * With [UnknownUploadFraction] there is no percentage to show, so [bytesSent] is quoted instead: a
+ * frozen "0%" looks like a stuck upload.
  */
-internal fun uploadProgressDetail(files: List<PickedFile>, index: Int, fraction: Float): String {
+internal fun uploadProgressDetail(
+    files: List<PickedFile>,
+    index: Int,
+    fraction: Float,
+    bytesSent: Long = 0L,
+): String {
     val position = batchPosition(index, files.size)
     val name = files.getOrNull(index - 1)?.name
     val which = when {
@@ -67,6 +76,9 @@ internal fun uploadProgressDetail(files: List<PickedFile>, index: Int, fraction:
         name != null -> name
         position != null -> "file $position"
         else -> "the document"
+    }
+    if (fraction == UnknownUploadFraction) {
+        return if (bytesSent > 0) "Uploading $which · ${humanBytes(bytesSent)} sent" else "Uploading $which"
     }
     val pct = (fraction.coerceIn(0f, 1f) * 100).toInt()
     return if (pct == 100) "Finishing upload · $which" else "Uploading $which · $pct%"
@@ -83,6 +95,8 @@ internal val PharosFailure.stopsBatch: Boolean
     get() = this is PharosFailure.Offline ||
         this is PharosFailure.Timeout ||
         this is PharosFailure.TlsNotTrusted ||
+        this is PharosFailure.TlsFailed ||
+        this is PharosFailure.Cancelled ||
         this is PharosFailure.Unauthenticated ||
         this is PharosFailure.UploadDenied ||
         this is PharosFailure.NotAPharosServer

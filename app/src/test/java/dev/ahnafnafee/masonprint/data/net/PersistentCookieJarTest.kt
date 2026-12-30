@@ -72,4 +72,41 @@ class PersistentCookieJarTest {
         assertEquals(listOf("api", "root"), jar.loadForRequest("https://print.example.edu/PharosAPI/jobs".toHttpUrl()).map { it.value })
     }
 
+    @Test fun `session cookies reach the disk only while the user is remembered`() = runBlocking {
+        val store = Store()
+        var remember = false
+        val jar = PersistentCookieJar(store, persistSessionCookies = { remember })
+        jar.restore()
+        val url = "https://print.example.edu/".toHttpUrl()
+        jar.saveFromResponse(url, listOf(
+            Cookie.parse(url, "session=live; Path=/")!!,
+            Cookie.parse(url, "locale=en; Path=/; Max-Age=3600")!!,
+        ))
+        jar.persist()
+        assertEquals(1, store.entries.size)
+        assertTrue(store.entries.single().contains("locale=en"))
+        assertEquals(2, jar.loadForRequest(url).size)
+
+        // The choice is saved after the logon response set the cookie, so a rewrite has to pick it up.
+        remember = true
+        jar.persist()
+        assertEquals(2, store.entries.size)
+    }
+
+    @Test fun `an upgrade keeps a remembered session and scrubs one that was not`() = runBlocking {
+        val url = "https://print.example.edu/".toHttpUrl()
+        val stored = listOf("https://print.example.edu/\nsession=live; Path=/")
+
+        val remembered = Store().apply { entries = stored }
+        val kept = PersistentCookieJar(remembered, persistSessionCookies = { true })
+        kept.restore()
+        assertEquals(listOf("live"), kept.loadForRequest(url).map { it.value })
+        assertEquals(stored, remembered.entries)
+
+        val forgotten = Store().apply { entries = stored }
+        val dropped = PersistentCookieJar(forgotten, persistSessionCookies = { false })
+        dropped.restore()
+        assertTrue(dropped.loadForRequest(url).isEmpty())
+        assertTrue(forgotten.entries.isEmpty())
+    }
 }
