@@ -28,26 +28,20 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -69,20 +63,23 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.MpLog
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.data.model.PrintJob
 import dev.ahnafnafee.masonprint.data.net.ApiResult
 import dev.ahnafnafee.masonprint.data.net.PharosFailure
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
+import java.io.File
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import kotlin.math.roundToInt
 
 /**
  * Which job the preview screen is about.
@@ -160,7 +157,7 @@ internal fun PreviewScreen(state: AppState, session: Session, onBack: () -> Unit
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Lucide.ArrowLeft, contentDescription = "Back")
                     }
                 },
             )
@@ -321,11 +318,11 @@ private fun PdfPage(pages: PdfPages, index: Int) {
             Text("Page ${index + 1} of ${pages.pageCount}", style = MaterialTheme.typography.labelMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { zoomTo(zoom.scale / 1.5f) }, enabled = bitmap != null && enlarged) {
-                    Icon(Icons.Filled.Remove, contentDescription = "Zoom out on page ${index + 1}")
+                    Icon(Lucide.Minus, contentDescription = "Zoom out on page ${index + 1}")
                 }
                 Text("${(zoom.scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
                 IconButton(onClick = { zoomTo(zoom.scale * 1.5f) }, enabled = bitmap != null && zoom.scale < MaxPreviewZoom) {
-                    Icon(Icons.Filled.Add, contentDescription = "Zoom in on page ${index + 1}")
+                    Icon(Lucide.Plus, contentDescription = "Zoom in on page ${index + 1}")
                 }
                 TextButton(
                     onClick = { zoomTo(1f) },

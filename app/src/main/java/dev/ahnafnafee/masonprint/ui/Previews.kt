@@ -8,10 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.MasonPrintTheme
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 
@@ -72,9 +69,9 @@ private fun MasonComponentGallery(dark: Boolean) {
             SectionLabel("Facts about a job. Chips you cannot tap")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FactChip(null, "12 pages")
-                FactChip(Icons.Filled.Print, "Simplex")
+                FactChip(Lucide.Printer, "Simplex")
                 FactChip(null, "Letter", tone = MasonTone.Money)
-                FactChip(Icons.Filled.AccountBalanceWallet, "Mason Money", tone = MasonTone.Grant)
+                FactChip(Lucide.Wallet, "Mason Money", tone = MasonTone.Grant)
             }
 
             SectionLabel("Money")
@@ -100,13 +97,13 @@ private fun MasonComponentGallery(dark: Boolean) {
             NoteCard(
                 title = "Showing jobs from a few minutes ago",
                 body = "This list may be out of date. The queue refreshes when you pull down.",
-                icon = Icons.Filled.Info,
+                icon = Lucide.Info,
                 tone = MasonTone.Warn,
             )
             NoteCard(
                 title = "Mason Print cannot take a payment",
                 body = "GMU turns add-funds off in the print system, so money arrives as Mason Money.",
-                icon = Icons.Filled.AccountBalanceWallet,
+                icon = Lucide.Wallet,
                 tone = MasonTone.Neutral,
             ) {
                 Button(onClick = {}) { Text("Open the Print Center") }
@@ -114,7 +111,7 @@ private fun MasonComponentGallery(dark: Boolean) {
 
             SectionLabel("A row, and the thing that fills while you wait")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RowAvatar(Icons.Filled.Print, tone = MasonTone.Neutral)
+                RowAvatar(Lucide.Printer, tone = MasonTone.Neutral)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("mp262-relnote.pdf", style = MaterialTheme.typography.titleMedium)
@@ -134,7 +131,7 @@ private fun MasonComponentGallery(dark: Boolean) {
             EmptyState(
                 title = "Nothing waiting to print",
                 body = "Jobs you upload from your phone or a public computer show up here.",
-                icon = Icons.Filled.Print,
+                icon = Lucide.Printer,
             )
         }
     }

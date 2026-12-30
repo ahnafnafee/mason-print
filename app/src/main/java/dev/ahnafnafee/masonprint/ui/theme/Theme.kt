@@ -1,19 +1,17 @@
 package dev.ahnafnafee.masonprint.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 
 /**
  * The Mason palette, as specified by `design/mason-palette/Mason Print Spec.dc.html`.
@@ -280,39 +278,36 @@ val currentMasonColors: MasonColors
 
 internal val LocalMasonDarkTheme = staticCompositionLocalOf { false }
 
-/**
- * The app's theme: the Mason palette on Material 3 **Expressive**.
- *
- * `MaterialExpressiveTheme` is the entry point that puts the components onto their expressive
- * tokens (stadium buttons, a FAB that morphs as the selection takes over the screen,
- * container-coloured selection) and [MotionScheme.expressive] is the partner half — springs with a
- * little overshoot, so a balance that just changed moves like an object rather than cross-fading.
- * That matters here rather than being decoration: the vendor client is a Honeycomb-era ActionBar
- * hosting a 2013 web skin, and this clone has to make state the original never showed — which
- * purse, which department, what it will cost — legible at a glance, in motion, one-handed outside a
- * printer.
- *
- * @param dynamicColor stays off. Material You would derive the palette from the student's wallpaper,
- *   and then a student's screenshot and a service-desk agent's screenshot would be two different
- *   pictures of the same queue — which is how "it looks fine on my phone" starts. The parameter is
- *   kept for callers that want to try it; no UI in the app offers it.
- */
+internal fun ThemePalette.colorScheme(dark: Boolean): ColorScheme = when (this) {
+    ThemePalette.Mason -> if (dark) MasonDarkScheme else MasonLightScheme
+    ThemePalette.Ocean -> if (dark) OceanDarkScheme else OceanLightScheme
+    ThemePalette.Plum -> if (dark) PlumDarkScheme else PlumLightScheme
+    ThemePalette.GitHub -> if (dark) GitHubDarkScheme else GitHubLightScheme
+    ThemePalette.Slack -> if (dark) SlackDarkScheme else SlackLightScheme
+}
+
 @Composable
 fun MasonPrintTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false,
+    palette: ThemePalette = ThemePalette.Mason,
+    highContrast: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val scheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val ctx = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        }
-
-        darkTheme -> MasonDarkScheme
-        else -> MasonLightScheme
+    val base = palette.colorScheme(darkTheme)
+    val scheme = remember(base, darkTheme, highContrast) {
+        if (highContrast) base.withHighContrast(darkTheme) else base
     }
-    val extra = if (darkTheme) MasonColorsDark else MasonColorsLight
+    val status = if (darkTheme) MasonColorsDark else MasonColorsLight
+    val actions = if (palette == ThemePalette.Mason && !highContrast) status else status.copy(
+        barAction = scheme.primary,
+        onBarAction = scheme.onPrimary,
+        barPill = if (darkTheme) scheme.primary else scheme.surfaceContainerLowest,
+        onBarPill = if (darkTheme) scheme.onPrimary else scheme.primary,
+    )
+
+    val extra = remember(actions, highContrast) {
+        if (highContrast) actions.withHighContrast() else actions
+    }
 
     CompositionLocalProvider(
         LocalMasonColors provides extra,

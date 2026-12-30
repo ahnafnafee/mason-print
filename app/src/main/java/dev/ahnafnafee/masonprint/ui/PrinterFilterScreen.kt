@@ -12,19 +12,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +45,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 
 /** Edit a draft filter; only the pinned Show printers action applies it to the printer list. */
 @Composable
@@ -89,7 +86,7 @@ internal fun PrinterFilterScreen(state: AppState, onBack: () -> Unit) {
                 title = { Text("Filter printers") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Cancel filter changes")
+                        Icon(Lucide.ArrowLeft, contentDescription = "Cancel filter changes")
                     }
                 },
                 actions = {
@@ -143,7 +140,7 @@ internal fun PrinterFilterScreen(state: AppState, onBack: () -> Unit) {
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("Building, campus or address") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(28.dp),
                 )
@@ -256,7 +253,7 @@ private fun FilterRow(
                 )
                 location?.let { PrinterAddress(it) }
             }
-            if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp))
+            if (selected) Icon(Lucide.CircleCheck, contentDescription = null, Modifier.size(20.dp))
         }
     }
 }

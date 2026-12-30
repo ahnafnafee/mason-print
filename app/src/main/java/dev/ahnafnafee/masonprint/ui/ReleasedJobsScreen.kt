@@ -7,9 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,12 +15,13 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.ahnafnafee.masonprint.core.printDocumentName
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.CancelVerdict
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.core.canAttemptCancellation
+import dev.ahnafnafee.masonprint.core.printDocumentName
 import dev.ahnafnafee.masonprint.core.unmatchedPrintTransactions
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -58,10 +56,10 @@ internal fun ReleasedJobsContent(
     Scaffold(topBar = {
         Box {
             TopAppBar(title = { Text("Released jobs") }, navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                IconButton(onClick = onBack) { Icon(Lucide.ArrowLeft, "Back") }
             }, actions = {
                 IconButton(onClick = onRefresh, enabled = state.signedIn && !state.checkingReleaseHistory) {
-                    Icon(Icons.Filled.Refresh,
+                    Icon(Lucide.RefreshCw,
                         if (state.checkingReleaseHistory) "Checking recent print activity" else "Refresh released jobs")
                 }
             })

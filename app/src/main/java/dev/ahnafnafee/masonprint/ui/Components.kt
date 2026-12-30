@@ -14,12 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,11 +42,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.ahnafnafee.masonprint.ui.theme.LocalMasonType
-import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
+import dev.ahnafnafee.masonprint.ui.theme.LocalMasonType
+import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 import kotlinx.coroutines.delay
 
@@ -123,13 +118,13 @@ internal fun StatusChip(
 
 /** The four job states, in the vocabulary the print system itself uses. */
 object MasonJobStatus {
-    val ReceivedIcon: ImageVector get() = Icons.Filled.Inbox
+    val ReceivedIcon: ImageVector get() = Lucide.Inbox
     const val Received = "Received"
-    val HeldIcon: ImageVector get() = Icons.Filled.Schedule
+    val HeldIcon: ImageVector get() = Lucide.Clock
     const val Held = "Held"
-    val ReleasedIcon: ImageVector get() = Icons.Filled.CheckCircle
+    val ReleasedIcon: ImageVector get() = Lucide.CircleCheck
     const val Released = "Released"
-    val ProblemIcon: ImageVector get() = Icons.Filled.Error
+    val ProblemIcon: ImageVector get() = Lucide.CircleAlert
     const val Problem = "Problem"
 }
 
@@ -384,13 +379,18 @@ internal fun InfoTip(term: String, meaning: String, modifier: Modifier = Modifie
     Box(modifier) {
         IconButton(onClick = { open = true }) {
             Icon(
-                Icons.Outlined.Info,
+                Lucide.Info,
                 contentDescription = "What “$term” means",
                 modifier = Modifier.size(17.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = MaterialTheme.shapes.large,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
             Column(
                 Modifier.widthIn(max = 260.dp).padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),

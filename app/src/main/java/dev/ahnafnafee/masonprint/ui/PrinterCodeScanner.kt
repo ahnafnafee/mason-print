@@ -2,6 +2,7 @@
 
 package dev.ahnafnafee.masonprint.ui
 
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import kotlinx.coroutines.withTimeoutOrNull
 
 import android.Manifest
@@ -36,12 +37,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.FlashlightOff
-import androidx.compose.material.icons.filled.FlashlightOn
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -328,7 +323,7 @@ internal fun PrinterCodeScanner(
                         modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
                     ) {
                         Icon(
-                            imageVector = if (torchOn) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
+                            imageVector = if (torchOn) Lucide.Flashlight else Lucide.FlashlightOff,
                             contentDescription = if (torchOn) "Turn the light off" else "Turn the light on",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -410,7 +405,7 @@ private fun ScannerDenied(onRetry: () -> Unit, onSettings: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Filled.Block, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.error)
+        Icon(Lucide.Ban, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.error)
         Spacer(Modifier.height(6.dp))
         Text("The camera is off", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -428,7 +423,7 @@ private fun ScannerDenied(onRetry: () -> Unit, onSettings: () -> Unit) {
         ) {
             FilledTonalButton(onClick = onRetry) { Text("Allow the camera") }
             TextButton(onClick = onSettings) {
-                Icon(Icons.Filled.Settings, null, Modifier.size(18.dp))
+                Icon(Lucide.Settings, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("App settings")
             }
@@ -493,7 +488,7 @@ private fun BoxScope.ScannedStrip(onScanAgain: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
-                Icons.Filled.QrCodeScanner,
+                Lucide.ScanQrCode,
                 null,
                 Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.primary,

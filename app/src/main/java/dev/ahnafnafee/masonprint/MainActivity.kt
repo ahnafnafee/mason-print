@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.ahnafnafee.masonprint.core.AppGraph
 import dev.ahnafnafee.masonprint.core.MpLog
@@ -39,6 +40,7 @@ import dev.ahnafnafee.masonprint.ui.Route
 import dev.ahnafnafee.masonprint.ui.Router
 import dev.ahnafnafee.masonprint.ui.theme.MasonPrintTheme
 import dev.ahnafnafee.masonprint.ui.theme.ThemeChoice
+import dev.ahnafnafee.masonprint.ui.theme.colorScheme
 import dev.ahnafnafee.masonprint.ui.theme.isDark
 
 /**
@@ -90,7 +92,7 @@ class MainActivity : ComponentActivity() {
         // flash white for the frame before Compose draws. Paint it to match the resolved theme.
         val startupDark = ThemeChoice.mode.isDark(resources.configuration)
         window.setBackgroundDrawable(
-            ColorDrawable(if (startupDark) START_BACKGROUND_DARK else START_BACKGROUND_LIGHT),
+            ColorDrawable(ThemeChoice.palette.colorScheme(startupDark).surface.toArgb()),
         )
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(TRANSPARENT, TRANSPARENT) { ThemeChoice.mode.isDark(it.configuration) },
@@ -106,7 +108,7 @@ class MainActivity : ComponentActivity() {
                 systemBars.isAppearanceLightNavigationBars = !dark
             }
 
-            MasonPrintTheme(darkTheme = dark) {
+            MasonPrintTheme(darkTheme = dark, palette = ThemeChoice.palette, highContrast = ThemeChoice.highContrast) {
                 val state by session.state.collectAsState()
                 val router = rememberSaveable(saver = Router.Saver) { Router(Route.Campus) }
 
@@ -247,7 +249,5 @@ class MainActivity : ComponentActivity() {
         const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
 
         /** `MasonDarkScheme.background` and `MasonLightScheme.background`, for the first frame only. */
-        const val START_BACKGROUND_DARK = 0xFF111318.toInt()
-        const val START_BACKGROUND_LIGHT = 0xFFFAF9FD.toInt()
     }
 }

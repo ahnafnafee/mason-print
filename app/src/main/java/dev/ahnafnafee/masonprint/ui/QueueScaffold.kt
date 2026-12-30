@@ -30,35 +30,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.BusinessCenter
-import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -93,6 +73,7 @@ import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.data.model.FinishingOptions
 import dev.ahnafnafee.masonprint.data.model.PrintJob
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.SelectionBarCorner
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 import kotlinx.coroutines.delay
@@ -140,7 +121,7 @@ private fun SettingRow(
                 modifier = Modifier.weight(1f),
             )
             Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
+                Lucide.ArrowRight,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -256,7 +237,7 @@ internal fun QueueScaffold(
                         // explained one tap away rather than left to be guessed at.
                         IconButton(onClick = { router.push(Route.Help) }) {
                             Icon(
-                                Icons.AutoMirrored.Filled.HelpOutline,
+                                Lucide.CircleHelp,
                                 contentDescription = "How this works",
                             )
                         }
@@ -264,11 +245,11 @@ internal fun QueueScaffold(
                             onClick = { session.refresh() },
                             modifier = Modifier.semantics { if (state.refreshing) stateDescription = "Updating" },
                         ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh queue and balance")
+                            Icon(Lucide.RefreshCw, contentDescription = "Refresh queue and balance")
                         }
                         Box {
                             IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                                Icon(Lucide.EllipsisVertical, contentDescription = "More options")
                             }
                             QueueOverflow(
                                 expanded = menuOpen,
@@ -306,7 +287,7 @@ internal fun QueueScaffold(
                     modifier = Modifier.semantics { contentDescription = "Upload documents" },
                     containerColor = currentMasonColors.barAction,
                     contentColor = currentMasonColors.onBarAction,
-                    icon = { Icon(Icons.Filled.UploadFile, null) },
+                    icon = { Icon(Lucide.FileUp, null) },
                     text = { Text("Upload") },
                 )
             }
@@ -407,20 +388,25 @@ private fun QueueOverflow(
     onLogOff: () -> Unit,
     router: Router,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
         DropdownMenuItem(
             text = { Text("Released jobs and charges") },
-            leadingIcon = { Icon(Icons.Filled.History, null) },
+            leadingIcon = { Icon(Lucide.History, null) },
             onClick = { onDismiss(); router.push(Route.ReleasedJobs) },
         )
         DropdownMenuItem(
             text = { Text("Browse printers") },
-            leadingIcon = { Icon(Icons.Filled.Print, null) },
+            leadingIcon = { Icon(Lucide.Printer, null) },
             onClick = { onDismiss(); router.push(Route.Release) },
         )
         DropdownMenuItem(
             text = { Text("Account") },
-            leadingIcon = { Icon(Icons.Filled.AccountCircle, null) },
+            leadingIcon = { Icon(Lucide.CircleUserRound, null) },
             onClick = {
                 onDismiss()
                 router.push(Route.Account)
@@ -429,7 +415,7 @@ private fun QueueOverflow(
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Diagnostics") },
-            leadingIcon = { Icon(Icons.Filled.BugReport, null) },
+            leadingIcon = { Icon(Lucide.Bug, null) },
             onClick = {
                 onDismiss()
                 // A push, not a dialog: Diagnostics has to survive Back.
@@ -438,7 +424,7 @@ private fun QueueOverflow(
         )
         DropdownMenuItem(
             text = { Text("Print Center website") },
-            leadingIcon = { Icon(Icons.Filled.Language, null) },
+            leadingIcon = { Icon(Lucide.Globe, null) },
             onClick = {
                 onDismiss()
                 // Also a push rather than an External Intent: this is the one place a CAS/MFA redirect
@@ -449,7 +435,7 @@ private fun QueueOverflow(
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Sign out") },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
+            leadingIcon = { Icon(Lucide.LogOut, null) },
             onClick = {
                 onDismiss()
                 onLogOff()
@@ -505,7 +491,7 @@ private fun QueueSelectionBar(
             Column(Modifier.padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = selection.onClear) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear selection")
+                        Icon(Lucide.X, contentDescription = "Clear selection")
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -526,12 +512,17 @@ private fun QueueSelectionBar(
                     }
                     Box {
                         IconButton(onClick = { moreActionsOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "More actions")
+                            Icon(Lucide.EllipsisVertical, contentDescription = "More actions")
                         }
-                        DropdownMenu(expanded = moreActionsOpen, onDismissRequest = { moreActionsOpen = false }) {
+                        DropdownMenu(
+                            expanded = moreActionsOpen,
+                            onDismissRequest = { moreActionsOpen = false },
+                            shape = MaterialTheme.shapes.large,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
                             DropdownMenuItem(
                                 text = { Text("Estimate cost") },
-                                leadingIcon = { Icon(Icons.Filled.Calculate, null) },
+                                leadingIcon = { Icon(Lucide.Calculator, null) },
                                 onClick = { moreActionsOpen = false; selection.onEstimate() },
                             )
                             DropdownMenuItem(
@@ -542,7 +533,7 @@ private fun QueueSelectionBar(
                                     }
                                 },
                                 enabled = blocked == null,
-                                leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                leadingIcon = { Icon(Lucide.Trash2, null) },
                                 onClick = { moreActionsOpen = false; selection.onCancelJobs() },
                             )
                         }
@@ -556,7 +547,7 @@ private fun QueueSelectionBar(
                         listOfNotNull(name, stationRoom(station)).joinToString(" · ")
                     } ?: device.label
                     SettingRow(
-                        icon = Icons.Filled.Print,
+                        icon = Lucide.Printer,
                         label = "Change printer",
                         value = destination,
                         onClick = selection.onPrinter,
@@ -564,13 +555,13 @@ private fun QueueSelectionBar(
                     )
                 }
                 SettingRow(
-                    icon = if (onDepartment) Icons.Filled.BusinessCenter else Icons.Filled.Work,
+                    icon = if (onDepartment) Lucide.BriefcaseBusiness else Lucide.BriefcaseBusiness,
                     label = "Pay with",
                     value = if (onDepartment) state.costCenter.orEmpty() else "My own balance",
                     onClick = selection.onChargeTo,
                 )
                 SettingRow(
-                    icon = Icons.Filled.Tune,
+                    icon = Lucide.SlidersHorizontal,
                     label = "Print options",
                     value = finishingSummary(chosen),
                     onClick = selection.onPrintOptions,
@@ -585,7 +576,7 @@ private fun QueueSelectionBar(
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                     TextButton(onClick = selection.onAddFunds) {
-                        ButtonGlyph(Icons.Filled.Savings)
+                        ButtonGlyph(Lucide.PiggyBank)
                         Text("Add funds")
                     }
                 }

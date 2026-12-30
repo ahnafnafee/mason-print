@@ -15,40 +15,22 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.BusinessCenter
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,8 +38,11 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -80,16 +65,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.ahnafnafee.masonprint.core.AppGraph
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.data.model.Capabilities
 import dev.ahnafnafee.masonprint.data.model.Gateway
 import dev.ahnafnafee.masonprint.data.model.Purse
 import dev.ahnafnafee.masonprint.data.model.Transaction
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.LocalMasonType
 import dev.ahnafnafee.masonprint.ui.theme.ThemeChoice
-import dev.ahnafnafee.masonprint.ui.theme.ThemeMode
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 import java.time.Instant
 import java.time.ZoneId
@@ -111,16 +95,10 @@ import java.time.format.FormatStyle
  * charged at release. Every claim on this screen is a server answer, quoted.
  */
 
-/**
- * @param graph carried for signature parity with the other routes in [dev.ahnafnafee.masonprint.ui.AppRoot];
- *   everything this screen reads is already on [AppState], which is deliberate — a screen that
- *   reaches into the graph starts its own requests and the state stops being the truth.
- */
 @Composable
 fun AccountScreen(
     state: AppState,
     session: Session,
-    graph: AppGraph,
     router: Router,
     initialHistory: Boolean = false,
 ) {
@@ -152,7 +130,7 @@ fun AccountScreen(
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = { router.pop() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Lucide.ArrowLeft, contentDescription = "Back")
                     }
                 },
                 title = {
@@ -173,7 +151,7 @@ fun AccountScreen(
                 actions = {
                     IconButton(onClick = { reload() }) {
                         Icon(
-                            Icons.Filled.Refresh,
+                            Lucide.RefreshCw,
                             contentDescription = if (state.refreshing) "Refreshing balance and queue" else "Refresh balance and queue",
                         )
                     }
@@ -238,49 +216,29 @@ fun AccountScreen(
                     }
                 }
 
-                item(key = "appearance") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionLabel("Appearance")
-                        // Three chips rather than a row that opens a dialog: there are exactly three
-                        // choices, they are one word each, and the change is visible the instant it
-                        // is made, so making someone open a screen to see it would be silly.
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            ThemeMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = ThemeChoice.mode == mode,
-                                    onClick = { ThemeChoice.set(graph.prefs, mode) },
-                                    label = { Text(mode.label) },
-                                )
-                            }
-                        }
-                        Text(
-                            "System follows your phone's own light and dark setting.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
                 item(key = "settings") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionLabel("Settings")
                         AccountRow(
-                            icon = Icons.Filled.BusinessCenter,
+                            icon = Lucide.Palette,
+                            label = "Appearance",
+                            sub = "${ThemeChoice.palette.label} · ${ThemeChoice.mode.label}",
+                            onClick = { router.push(Route.Appearance) },
+                        )
+                        AccountRow(
+                            icon = Lucide.BriefcaseBusiness,
                             label = "Cost centers",
                             sub = costCenterSub(state.capabilities),
                             onClick = { router.push(Route.CostCenters) },
                         )
                         AccountRow(
-                            icon = Icons.Filled.BugReport,
+                            icon = Lucide.Bug,
                             label = "Diagnostics",
                             sub = "Server, capabilities, fingerprints, session log",
                             onClick = { router.push(Route.Diagnostics) },
                         )
                         AccountRow(
-                            icon = Icons.Filled.Language,
+                            icon = Lucide.Globe,
                             label = "Print Center (web)",
                             sub = "The server's own page, inside the app",
                             onClick = { router.push(Route.PrintCenter) },
@@ -421,7 +379,7 @@ private fun BalanceCard(state: AppState, reduced: Boolean) {
             if (state.balanceStale) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(
-                        Icons.Filled.CloudOff,
+                        Lucide.CloudOff,
                         null,
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -455,7 +413,7 @@ private fun BalanceCard(state: AppState, reduced: Boolean) {
                 // The only time on record is the queue's, so it says nothing when the balance alone failed.
                 val age = if (state.stale && state.loadedAt > 0L) humanDuration(rememberNow() - state.loadedAt) else null
                 Column(Modifier.announceChanges(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (age != null) FactChip(icon = Icons.Filled.Schedule, label = "$age old", tone = MasonTone.Neutral)
+                    if (age != null) FactChip(icon = Lucide.Clock, label = "$age old", tone = MasonTone.Neutral)
                     Text(
                         "This is not the live balance. A job released since then would have changed it." +
                             state.readFailure?.let { " " + it.shortReason() }.orEmpty(),
@@ -541,7 +499,7 @@ private fun PurseRow(position: Int, purse: Purse, amount: String) {
 private fun FundingRow(state: AppState, onClick: () -> Unit) {
     val chosen = state.costCenter?.takeIf { it.isNotBlank() }
     AccountRow(
-        icon = Icons.Filled.BusinessCenter,
+        icon = Lucide.BriefcaseBusiness,
         label = "Charge to",
         // Says who pays, which is what the row is for. It used to repeat the balance card's "you are
         // charged at the printer" sentence, which answered a question nobody asked here twice.
@@ -563,7 +521,7 @@ private fun AddFundsRow(state: AppState, onClick: () -> Unit) {
     val caps = state.capabilities
     val denied = caps != null && !caps.canAddFunds
     AccountRow(
-        icon = Icons.Filled.Savings,
+        icon = Lucide.PiggyBank,
         label = "How to add funds",
         sub = when {
             caps == null -> "Reading what this server allows"
@@ -608,7 +566,7 @@ private fun LazyListScope.transactionHistory(
             onValueChange = onQuery,
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("Search the statement") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(28.dp),
         )
@@ -667,10 +625,10 @@ private fun LazyListScope.transactionHistory(
                     } else {
                         "No transactions were returned. Print charges appear at release and do not confirm that pages printed."
                     },
-                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                    icon = Lucide.ReceiptText,
                 )
                 TextButton(onClick = onRetry) {
-                    ButtonGlyph(Icons.Filled.Refresh)
+                    ButtonGlyph(Lucide.RefreshCw)
                     Text("Try again")
                 }
             }
@@ -681,7 +639,7 @@ private fun LazyListScope.transactionHistory(
                 title = "Nothing matches \"$q\"",
                 body = "This searches the statement already loaded. A document name, a printer, a " +
                     "date, or an amount.",
-                icon = Icons.Filled.Search,
+                icon = Lucide.Search,
             )
         }
 
@@ -821,7 +779,7 @@ internal fun AccountRow(
                 )
             }
             Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
+                Lucide.ChevronRight,
                 null,
                 modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -863,7 +821,7 @@ private fun HiddenByServerCard(caps: Capabilities) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.Block, null, modifier = Modifier.size(20.dp))
+                Icon(Lucide.Ban, null, modifier = Modifier.size(20.dp))
                 Text(
                     "HIDDEN BY THIS SERVER",
                     style = MaterialTheme.typography.labelMedium,
@@ -925,7 +883,7 @@ private fun LogOffButton(onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.AutoMirrored.Filled.ExitToApp, null, modifier = Modifier.size(22.dp))
+            Icon(Lucide.LogOut, null, modifier = Modifier.size(22.dp))
             Text("Log off", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
         }
     }
@@ -935,12 +893,12 @@ private fun LogOffButton(onClick: () -> Unit) {
 private fun LogOffDialog(host: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
+        icon = { Icon(Lucide.LogOut, null) },
         title = { Text("Log off?") },
         text = { Text(logOffNote(host) + " Your saved password and browser session are also removed.") },
         confirmButton = {
             TextButton(onClick = onConfirm) {
-                Icon(Icons.AutoMirrored.Filled.ExitToApp, null, modifier = Modifier.size(18.dp))
+                Icon(Lucide.LogOut, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Log off")
             }

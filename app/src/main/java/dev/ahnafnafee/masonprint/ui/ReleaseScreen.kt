@@ -20,10 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,47 +29,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Backspace
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Help
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.MonochromePhotos
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -86,10 +63,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -109,13 +87,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.CostPreview
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.HorizontalDivider
 import dev.ahnafnafee.masonprint.core.QueueCheck
 import dev.ahnafnafee.masonprint.core.ReleaseOutcome
 import dev.ahnafnafee.masonprint.core.ReleaseRecord
@@ -124,6 +101,7 @@ import dev.ahnafnafee.masonprint.core.deviceTokenFromQr
 import dev.ahnafnafee.masonprint.core.releaseMayHaveLanded
 import dev.ahnafnafee.masonprint.data.model.Device
 import dev.ahnafnafee.masonprint.data.net.PharosFailure
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.LocalMasonType
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 import kotlinx.coroutines.flow.first
@@ -197,7 +175,7 @@ private fun ReleaseTopBar(title: String, onBack: (() -> Unit)?) {
         navigationIcon = {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Icon(Lucide.ArrowLeft, contentDescription = "Back")
                 }
             }
         },
@@ -210,7 +188,7 @@ private fun FailureNote(failure: PharosFailure, onDismiss: () -> Unit) {
     NoteCard(
         title = failure.headline(),
         body = failure.detailLine() ?: "No detail from the server.",
-        icon = Icons.Filled.Error,
+        icon = Lucide.CircleAlert,
         tone = MasonTone.Error,
         action = { TextButton(onClick = onDismiss) { Text("Dismiss") } },
     )
@@ -490,7 +468,7 @@ private fun LazyListScope.printersTab(
             onValueChange = onQuery,
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("Building, address or room", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(28.dp),
         )
@@ -528,7 +506,7 @@ private fun LazyListScope.printersTab(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     EmptyState(
-                        icon = Icons.Filled.Print,
+                        icon = Lucide.Printer,
                         title = if (failure != null) "Could not load the printers" else "No printers from this server",
                         body = failure?.shortReason()
                             ?: ("The server returned no release stations. Try again, or type the code from " +
@@ -550,7 +528,7 @@ private fun LazyListScope.printersTab(
                 title = "Could not update the printer list",
                 body = "${failure.shortReason()} You can still pick from the saved list.",
                 modifier = Modifier.announceChanges(),
-                icon = Icons.Filled.Warning,
+                icon = Lucide.TriangleAlert,
                 tone = MasonTone.Warn,
                 action = { TextButton(onClick = onReload) { Text("Try again") } },
             )
@@ -589,7 +567,7 @@ private fun LazyListScope.printersTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedButton(onClick = onOpenFilter, modifier = Modifier.weight(1f)) {
-                ButtonGlyph(Icons.Filled.FilterList)
+                ButtonGlyph(Lucide.ListFilter)
                 Text(filterSummary(building, floor), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
             if (building != null || floor != null) {
@@ -601,7 +579,7 @@ private fun LazyListScope.printersTab(
     if (favourites.isEmpty() && recent.isEmpty() && rest.isEmpty()) {
         item(key = "no-match") {
             EmptyState(
-                icon = Icons.Filled.Search,
+                icon = Lucide.Search,
                 title = if (query.isBlank()) "No printer matches this filter" else "No printer matches \"${query.trim()}\"",
                 body = "Try a building name, street address, room or printer model.",
             )
@@ -698,7 +676,7 @@ private fun DeviceRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                RowAvatar(Icons.Filled.Print)
+                RowAvatar(Lucide.Printer)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(stationRoom(station) ?: device.label, style = MaterialTheme.typography.titleMedium)
                     if (stationRoom(station) != null) MonoDetail(device.label)
@@ -707,12 +685,12 @@ private fun DeviceRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (selected) FactChip(Icons.Filled.CheckCircle, "Selected", tone = MasonTone.Money)
+                        if (selected) FactChip(Lucide.CircleCheck, "Selected", tone = MasonTone.Money)
                         // Capability facts, not colour-coded status: what this machine can do.
-                        if (device.colorSupported) FactChip(Icons.Filled.Palette, "Colour")
-                        else FactChip(Icons.Filled.MonochromePhotos, "B&W only")
-                        if (device.duplexSupported) FactChip(Icons.Filled.Description, "Two-sided")
-                        if (last) FactChip(Icons.Filled.History, "Used before")
+                        if (device.colorSupported) FactChip(Lucide.Palette, "Colour")
+                        else FactChip(Lucide.Contrast, "B&W only")
+                        if (device.duplexSupported) FactChip(Lucide.FileText, "Two-sided")
+                        if (last) FactChip(Lucide.History, "Used before")
                     }
                 }
                 /*
@@ -722,7 +700,7 @@ private fun DeviceRow(
                  */
                 IconButton(onClick = onToggleFavourite) {
                     Icon(
-                        if (favourite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        if (favourite) Lucide.StarFilled else Lucide.Star,
                         contentDescription = if (favourite) {
                             "Remove ${device.label} from starred"
                         } else {
@@ -845,7 +823,7 @@ private fun TypeCodeTab(
                         onClick = { onCode(code.dropLast(1)) },
                         enabled = code.isNotEmpty(),
                         modifier = Modifier.weight(1f).heightIn(min = KeypadKeyHeight),
-                    ) { Icon(Icons.Filled.Backspace, contentDescription = "Delete last digit") }
+                    ) { Icon(Lucide.Delete, contentDescription = "Delete last digit") }
 
                     // Spec §2.0.6: the key pad is a `FilledTonalButton` grid. A TextButton here
                     // reads as three unlabeled gaps, not as keys.
@@ -914,7 +892,7 @@ private fun CodeLookupCard(
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.announceChanges(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Filled.Help, contentDescription = null, modifier = Modifier.size(24.dp))
+                Icon(Lucide.CircleHelp, contentDescription = null, modifier = Modifier.size(24.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(title, style = MaterialTheme.typography.titleMedium)
                     Text(body, style = MaterialTheme.typography.bodyMedium)
@@ -1020,7 +998,7 @@ fun ConfirmRelease(
     if (askAgain && unconfirmed.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { askAgain = false },
-            icon = { Icon(Icons.Filled.Warning, contentDescription = null) },
+            icon = { Icon(Lucide.TriangleAlert, contentDescription = null) },
             title = { Text("Release again?") },
             text = { Text(unconfirmedSentence(unconfirmed) + " Releasing again can print and charge twice.") },
             confirmButton = {
@@ -1058,7 +1036,7 @@ fun ConfirmRelease(
         ) {
             if (device == null) {
                 EmptyState(
-                    icon = Icons.Filled.Print,
+                    icon = Lucide.Printer,
                     title = "No printer chosen",
                     body = "Choose a printer to check the price for your selected documents.",
                 )
@@ -1071,7 +1049,7 @@ fun ConfirmRelease(
             }
             if (chosen.isEmpty() && state.outcome == null) {
                 EmptyState(
-                    icon = Icons.Filled.Inbox,
+                    icon = Lucide.Inbox,
                     title = "Nothing selected",
                     body = "Go back to the queue and pick the jobs you want at this printer.",
                 )
@@ -1092,7 +1070,7 @@ fun ConfirmRelease(
                     title = "An earlier release got no answer",
                     body = unconfirmedSentence(unconfirmed) + " Check the printer before releasing again.",
                     modifier = Modifier.announceChanges(),
-                    icon = Icons.Filled.Warning,
+                    icon = Lucide.TriangleAlert,
                     tone = MasonTone.Warn,
                     action = { TextButton(onClick = { router.push(Route.ReleasedJobs) }) { Text("See released jobs") } },
                 )
@@ -1303,7 +1281,7 @@ fun ReleaseResult(
         ) {
             if (outcome == null) {
                 EmptyState(
-                    icon = Icons.Filled.DoneAll,
+                    icon = Lucide.CheckCheck,
                     title = "Nothing to report",
                     body = "This release was already acknowledged.",
                 )
@@ -1334,7 +1312,7 @@ fun ReleaseResult(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     RowAvatar(
-                        icon = if (transport != null) Icons.Filled.Error else Icons.Filled.DoneAll,
+                        icon = if (transport != null) Lucide.CircleAlert else Lucide.CheckCheck,
                         tone = tone,
                         size = 56,
                     )
@@ -1393,7 +1371,7 @@ fun ReleaseResult(
             outcome.released.forEach { loc ->
                 val job = state.jobs.firstOrNull { it.location == loc }
                 ResultRow(
-                    icon = Icons.Filled.CheckCircle,
+                    icon = Lucide.CircleCheck,
                     tone = MasonTone.Ok,
                     name = job?.name ?: outcome.releasedNames[loc] ?: loc.substringAfterLast('/'),
                     amount = job?.let { releaseMoney(state, it.cost) },
@@ -1404,7 +1382,7 @@ fun ReleaseResult(
                 if (transport != null) {
                     val verdict = queueVerdict(rj.queue, mayHaveLanded)
                     ResultRow(
-                        icon = if (mayHaveLanded) Icons.Filled.Warning else Icons.Filled.Error,
+                        icon = if (mayHaveLanded) Lucide.TriangleAlert else Lucide.CircleAlert,
                         tone = if (mayHaveLanded) MasonTone.Warn else MasonTone.Error,
                         name = rj.name,
                         amount = null,
@@ -1414,7 +1392,7 @@ fun ReleaseResult(
                     )
                 } else {
                     ResultRow(
-                        icon = Icons.Filled.Error,
+                        icon = Lucide.CircleAlert,
                         tone = MasonTone.Error,
                         name = rj.name,
                         amount = null,
@@ -1491,7 +1469,7 @@ fun ReleaseResult(
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                ButtonGlyph(Icons.Filled.ContentCopy)
+                ButtonGlyph(Lucide.Copy)
                 Text("Copy this for the service desk")
             }
 
@@ -1552,7 +1530,7 @@ private fun ResultRow(
                 )
                 if (chip != null) {
                     FactChip(
-                        icon = Icons.Filled.Block,
+                        icon = Lucide.Ban,
                         label = chip,
                         tone = tone,
                         modifier = Modifier.padding(top = 2.dp),

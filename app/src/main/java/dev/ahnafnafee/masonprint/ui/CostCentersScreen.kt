@@ -5,8 +5,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -17,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.data.model.CostCenter
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 
 @Composable
 fun CostCentersScreen(state: AppState, session: Session, router: Router) {
@@ -34,7 +33,7 @@ fun CostCentersScreen(state: AppState, session: Session, router: Router) {
         modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(title = { Text("Payment method") }, navigationIcon = {
-                IconButton(onClick = { router.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                IconButton(onClick = { router.pop() }) { Icon(Lucide.ArrowLeft, "Back") }
             })
         },
         bottomBar = {

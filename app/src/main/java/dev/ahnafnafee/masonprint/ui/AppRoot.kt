@@ -240,6 +240,7 @@ fun AppRoot(
                     },
                     onCancel = { session.cancelAuth() },
                     onOpenPrintCenter = { router.push(Route.MasonLogin) },
+                    onAppearance = { router.push(Route.Appearance) },
                     canOpenPrintCenter = session.printCenterUrl() != null,
                     waitingDocuments = waitingDocuments,
                 )
@@ -273,6 +274,7 @@ fun AppRoot(
                         session.changeServer()
                     },
                     onOpenPrintCenter = { router.push(Route.MasonLogin) },
+                    onAppearance = { router.push(Route.Appearance) },
                     onHelp = { router.push(Route.Help) },
                     // Only offered when there is somewhere to go: the route renders NotReady otherwise,
                     // and a button that leads to "not available" is worse than no button.
@@ -327,7 +329,8 @@ fun AppRoot(
                 Route.Result -> ReleaseResult(state, session, router)
                 Route.ReleasedJobs -> ReleasedJobsScreen(state, session, router)
 
-                Route.Account, Route.Statement -> AccountScreen(state, session, graph, router, initialHistory = route == Route.Statement)
+                Route.Account, Route.Statement -> AccountScreen(state, session, router, initialHistory = route == Route.Statement)
+                Route.Appearance -> AppearanceScreen(graph.prefs, onBack = { router.pop() })
                 Route.CostCenters -> CostCentersScreen(state, session, router)
                 Route.AddFunds -> AddFundsScreen(state, session, router)
             }

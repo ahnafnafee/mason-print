@@ -37,40 +37,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.BusinessCenter
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Tonality
-import androidx.compose.material.icons.filled.FlipToFront
-import androidx.compose.material.icons.filled.ViewModule
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.PrintDisabled
-import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -97,6 +71,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -114,8 +89,9 @@ import dev.ahnafnafee.masonprint.data.model.CostCenter
 import dev.ahnafnafee.masonprint.data.model.Device
 import dev.ahnafnafee.masonprint.data.model.PrintJob
 import dev.ahnafnafee.masonprint.data.net.PharosFailure
-import dev.ahnafnafee.masonprint.ui.theme.MasonType
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
+import dev.ahnafnafee.masonprint.ui.theme.MasonType
 import dev.ahnafnafee.masonprint.ui.theme.SelectedCardCorner
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 import java.time.Duration
@@ -422,7 +398,7 @@ private fun QueueReadCard(state: AppState, onRetry: () -> Unit, onLoadMore: () -
     NoteCard(
         title = note.title,
         body = note.body,
-        icon = Icons.Filled.CloudOff,
+        icon = Lucide.CloudOff,
         tone = MasonTone.Warn,
         announce = true,
         action = {
@@ -446,7 +422,7 @@ private fun ActionFailureCard(failure: PharosFailure, onDismiss: () -> Unit) {
             else -> failure.detailLine()
                 ?: if (failure.retryable) "This is usually temporary." else "The server gave no more detail."
         },
-        icon = Icons.Filled.Error,
+        icon = Lucide.CircleAlert,
         tone = MasonTone.Error,
         announce = true,
         action = {
@@ -567,11 +543,11 @@ private fun StripBody(
             Triple(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface, false)
     }
     val icon = when (variant) {
-        FundingVariant.Department -> Icons.Filled.BusinessCenter
-        FundingVariant.Arrears -> Icons.Filled.Error
-        FundingVariant.Cached -> Icons.Filled.Schedule
-        FundingVariant.Purses -> Icons.Filled.Savings
-        FundingVariant.Plain -> Icons.Filled.AccountBalanceWallet
+        FundingVariant.Department -> Lucide.BriefcaseBusiness
+        FundingVariant.Arrears -> Lucide.CircleAlert
+        FundingVariant.Cached -> Lucide.Clock
+        FundingVariant.Purses -> Lucide.PiggyBank
+        FundingVariant.Plain -> Lucide.Wallet
     }
     val balance = state.balanceText ?: "—"
     val purses = state.purseBreakdown
@@ -671,7 +647,7 @@ private fun StripBody(
                 ) { Text("Add funds", maxLines = 1) }
             } else {
                 Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
+                    Lucide.ArrowRight,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = content,
@@ -852,7 +828,7 @@ private fun JobRow(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (status.label != MasonJobStatus.Held) StatusChip(status.icon, status.label, status.tone)
-                        if (job.needsPassword) FactChip(Icons.Filled.VisibilityOff, "Needs its password", tone = MasonTone.Warn)
+                        if (job.needsPassword) FactChip(Lucide.EyeOff, "Needs its password", tone = MasonTone.Warn)
                     }
                 }
                 // Pending jobs use the shared Pay with choice; a saved code is historical metadata.
@@ -869,14 +845,14 @@ private fun JobRow(
                         onClick = onPrintOptions,
                         modifier = Modifier.semantics { contentDescription = "Print options for ${job.name ?: "this document"}" },
                     ) {
-                        ButtonGlyph(Icons.Filled.Tune)
+                        ButtonGlyph(Lucide.SlidersHorizontal)
                         Text("Print options")
                     }
                     TextButton(
                         onClick = onPreview,
                         modifier = Modifier.semantics { contentDescription = "Preview ${job.name ?: "this document"}" },
                     ) {
-                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Lucide.Eye, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Preview")
                     }
@@ -887,7 +863,7 @@ private fun JobRow(
     restriction?.let { setting ->
         AlertDialog(
             onDismissRequest = { restriction = null },
-            icon = { Icon(Icons.Filled.Lock, null, tint = currentMasonColors.warn) },
+            icon = { Icon(Lucide.Lock, null, tint = currentMasonColors.warn) },
             title = { Text("Setting fixed by the server") },
             text = {
                 Text("The print server does not allow changes to ${setting.restriction} for this document. " +
@@ -907,12 +883,12 @@ private fun QueueSettingChip(setting: QueuePrintSetting, onExplain: () -> Unit) 
         setting.kind == QueueSettingKind.Colour -> colours.colourPrintContainer to colours.onColourPrintContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val icon = if (locked) Icons.Filled.Lock else when (setting.kind) {
-        QueueSettingKind.Colour -> Icons.Filled.Palette
-        QueueSettingKind.Mono -> Icons.Filled.Tonality
-        QueueSettingKind.Sides -> Icons.Filled.FlipToFront
-        QueueSettingKind.Copies -> Icons.Filled.ContentCopy
-        QueueSettingKind.Layout -> Icons.Filled.ViewModule
+    val icon = if (locked) Lucide.Lock else when (setting.kind) {
+        QueueSettingKind.Colour -> Lucide.Palette
+        QueueSettingKind.Mono -> Lucide.Blend
+        QueueSettingKind.Sides -> Lucide.Layers2
+        QueueSettingKind.Copies -> Lucide.Copy
+        QueueSettingKind.Layout -> Lucide.LayoutGrid
     }
     val label = setting.label + if (locked) " · fixed" else ""
     val content: @Composable () -> Unit = {
@@ -1060,7 +1036,7 @@ private fun QueueEmpty(
             EmptyState(
                 title = "Couldn't load your queue",
                 body = problem?.let(::readCause) ?: "The queue has not been read yet.",
-                icon = Icons.Filled.CloudOff,
+                icon = Lucide.CloudOff,
             )
             Spacer(Modifier.height(12.dp))
             FilledTonalButton(onClick = onRetry, enabled = !state.refreshing, modifier = Modifier.fillMaxWidth()) {
@@ -1072,7 +1048,7 @@ private fun QueueEmpty(
             EmptyState(
                 title = "No waiting jobs so far",
                 body = "None of the jobs loaded here are waiting. Load more to see the rest.",
-                icon = Icons.Filled.PrintDisabled,
+                icon = Lucide.PrinterX,
             )
         }
 
@@ -1080,7 +1056,7 @@ private fun QueueEmpty(
             EmptyState(
                 title = "No jobs",
                 body = "The server queue is empty. See Released jobs and charges for print activity.",
-                icon = Icons.Filled.PrintDisabled,
+                icon = Lucide.PrinterX,
             )
         }
 
@@ -1089,7 +1065,7 @@ private fun QueueEmpty(
             EmptyState(
                 title = "Nothing was waiting",
                 body = "That was the last time the queue was read. Jobs sent since then will show after the next update.",
-                icon = Icons.Filled.CloudOff,
+                icon = Lucide.CloudOff,
             )
         }
 
@@ -1100,11 +1076,11 @@ private fun QueueEmpty(
                 title = "Nothing waiting to print",
                 body = state.capabilities?.uploadBlockReason
                     ?: "This account is not allowed to upload documents to this queue.",
-                icon = Icons.Filled.PrintDisabled,
+                icon = Lucide.PrinterX,
             )
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onDiagnostics, modifier = Modifier.fillMaxWidth()) {
-                ButtonGlyph(Icons.Filled.Language)
+                ButtonGlyph(Lucide.Globe)
                 Text("Why, in detail")
             }
         }
@@ -1113,7 +1089,7 @@ private fun QueueEmpty(
             EmptyState(
                 title = "Nothing waiting to print",
                 body = "Tap Upload or share a document to Mason Print to get started.",
-                icon = Icons.Filled.PrintDisabled,
+                icon = Lucide.PrinterX,
             )
         }
     }
@@ -1135,7 +1111,7 @@ private fun LoadMorePill(state: AppState, onLoadMore: () -> Unit) {
         if (state.loadingMoreJobs) {
             CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
         } else {
-            Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp))
+            Icon(Lucide.ChevronDown, null, Modifier.size(18.dp))
         }
         Spacer(Modifier.width(8.dp))
         Text(

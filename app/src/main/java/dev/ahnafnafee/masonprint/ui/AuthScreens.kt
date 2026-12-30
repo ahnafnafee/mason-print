@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,22 +47,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.verticalScroll
 import dev.ahnafnafee.masonprint.ui.theme.LocalMasonDarkTheme
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.remember
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import dev.ahnafnafee.masonprint.R
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -164,6 +161,7 @@ private fun SlowHint(hint: String?, textAlign: TextAlign = TextAlign.Start) {
  * Boot, restore and sign-out wait. Expressive makes a wait something to look at, not something to
  * stare through. [onCancel] also takes the system Back button; [host] turns on the slow-network hints.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Waiting(
     label: String,
@@ -191,7 +189,7 @@ internal fun Waiting(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(44.dp), strokeWidth = 4.dp)
+                LoadingIndicator(modifier = Modifier.size(44.dp))
                 Spacer(Modifier.height(4.dp))
                 Text(
                     label,
@@ -255,7 +253,7 @@ private fun WaitingDocuments(count: Int) {
     NoteCard(
         title = if (count == 1) "1 document is waiting" else "$count documents are waiting",
         body = "Sign in to add ${if (count == 1) "it" else "them"} to your queue.",
-        icon = Icons.Filled.Print,
+        icon = Lucide.Printer,
     )
 }
 
@@ -274,6 +272,7 @@ internal fun ConnectScreen(
     onOpenPrintCenter: () -> Unit,
     canOpenPrintCenter: Boolean = false,
     waitingDocuments: Int = 0,
+    onAppearance: () -> Unit,
 ) {
     var host by rememberSaveable { mutableStateOf(state.host.ifBlank { BuildConfig.GMU_HOST }) }
     val attempt = state.auth?.takeIf { it.kind == AuthAttempt.Kind.Connecting }
@@ -289,7 +288,7 @@ internal fun ConnectScreen(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Spacer(Modifier.height(24.dp))
+        AppearanceAction(Modifier.align(Alignment.End), onAppearance)
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -398,7 +397,7 @@ internal fun CertPrompt(
                 navigationIcon = {
                     // Back = "not now": the same decision, one fewer target to find.
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Not now")
+                        Icon(Lucide.ArrowLeft, contentDescription = "Not now")
                     }
                 },
             )
@@ -500,6 +499,7 @@ internal fun SignInScreen(
     onHelp: () -> Unit,
     canOpenPrintCenter: Boolean,
     waitingDocuments: Int = 0,
+    onAppearance: () -> Unit,
 ) {
     var user by rememberSaveable { mutableStateOf(initialUser) }
     var rememberMe by rememberSaveable { mutableStateOf(true) }
@@ -522,7 +522,7 @@ internal fun SignInScreen(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Spacer(Modifier.height(8.dp))
+        AppearanceAction(Modifier.align(Alignment.End), onAppearance)
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -608,7 +608,7 @@ internal fun SignInScreen(
             trailingIcon = {
                 IconButton(onClick = { showPass = !showPass }) {
                     Icon(
-                        if (showPass) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        if (showPass) Lucide.EyeOff else Lucide.Eye,
                         contentDescription = if (showPass) "Hide the password" else "Show the password",
                     )
                 }
@@ -690,7 +690,7 @@ internal fun SignInScreen(
                 shape = MasonPillShape,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) {
-                ButtonGlyph(Icons.Filled.Language)
+                ButtonGlyph(Lucide.Globe)
                 Text(if (single) "Sign in with Mason single sign-on" else "Use the web Print Center", textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
             }
             Text(

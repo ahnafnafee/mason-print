@@ -61,6 +61,7 @@ enum class Route(val id: String) {
 
     /** Balance, purses, transactions, what the server allows. Prototype §3.10. */
     Account("account"),
+    Appearance("appearance"),
 
     /** Browse and search the cost centres this account may charge. Prototype §3.11. */
     CostCenters("costcenter"),

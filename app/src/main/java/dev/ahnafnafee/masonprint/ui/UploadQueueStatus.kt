@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,6 +34,7 @@ import dev.ahnafnafee.masonprint.core.UploadPhase
 import dev.ahnafnafee.masonprint.core.batchPosition
 import dev.ahnafnafee.masonprint.data.model.humanBytes
 import dev.ahnafnafee.masonprint.data.net.PharosFailure
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -181,7 +180,7 @@ private fun UploadIssueCard(
                 )
                 IconButton(onClick = onDismiss) {
                     Icon(
-                        Icons.Filled.Close,
+                        Lucide.X,
                         if (state.uploadRetryable.isEmpty()) "Dismiss upload notice" else "Dismiss and discard the unsent documents",
                     )
                 }

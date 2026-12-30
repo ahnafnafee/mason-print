@@ -161,6 +161,14 @@ class AppPrefs(context: Context, private val io: CoroutineDispatcher = Dispatche
         get() = prefs.getString(KEY_THEME, null)
         set(value) = prefs.edit().putString(KEY_THEME, value).apply()
 
+    var themePalette: String?
+        get() = prefs.getString(KEY_THEME_PALETTE, null)
+        set(value) = prefs.edit().putString(KEY_THEME_PALETTE, value).apply()
+
+    var highContrast: Boolean
+        get() = prefs.getBoolean(KEY_HIGH_CONTRAST, false)
+        set(value) = prefs.edit().putBoolean(KEY_HIGH_CONTRAST, value).apply()
+
     /** Diagnostics is opt-in: a log buffer that keeps response bodies can hold document titles. */
     var diagnosticsEnabled: Boolean
         get() = prefs.getBoolean(KEY_DIAGNOSTICS, false)
@@ -239,6 +247,8 @@ class AppPrefs(context: Context, private val io: CoroutineDispatcher = Dispatche
         const val KEY_COST_CENTER = "cost_center::"
         const val KEY_LAST_ACCOUNT = "last_account"
         const val KEY_THEME = "theme_mode"
+        const val KEY_THEME_PALETTE = "theme_palette"
+        const val KEY_HIGH_CONTRAST = "high_contrast"
         const val KEY_DIAGNOSTICS = "diagnostics"
         const val KEY_TRUSTS = "trusted_certs"
         const val KEY_DEVICES = "cached_devices"

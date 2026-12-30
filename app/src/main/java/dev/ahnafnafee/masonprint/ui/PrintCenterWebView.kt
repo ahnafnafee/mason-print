@@ -29,8 +29,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.ahnafnafee.masonprint.core.MpLog
 import dev.ahnafnafee.masonprint.data.net.TofuTrustManager.Companion.fingerprint
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -126,7 +125,7 @@ fun PrintCenterWebView(
                 title = { Text(title, style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Mason Print")
+                        Icon(Lucide.ArrowLeft, contentDescription = "Back to Mason Print")
                     }
                 },
             )
