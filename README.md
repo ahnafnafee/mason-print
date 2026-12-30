@@ -190,7 +190,7 @@ Campus print servers are often served with internally issued certificates. Rathe
 | --- | --- |
 | Language | Kotlin 2.4 |
 | UI | Jetpack Compose, Material 3 Expressive |
-| Type | DM Sans, variable, with tabular figures on every price |
+| Type | Google Sans, variable, with tabular figures on every price |
 | Navigation | A hand-written back stack. 17 routes and one `when`, no Navigation Compose. |
 | DI | A hand-written `AppGraph`. No Hilt. |
 | HTTP | OkHttp 5, with hand-rolled JSON parsing because this API is inconsistent about casing |
@@ -302,7 +302,7 @@ Issues and pull requests are welcome. CI runs unit tests, lint, and a debug buil
 
 Built on [Jetpack Compose][compose-link] and [Material 3 Expressive](https://m3.material.io/), with [OkHttp](https://square.github.io/okhttp/) doing the talking.
 
-Set in [DM Sans](https://fonts.google.com/specimen/DM+Sans) by Colophon Foundry, Jonny Pinhorn and Indian Type Foundry, used under the SIL Open Font License ([full text](licenses/DMSans-OFL.txt)).
+Set in [Google Sans](https://fonts.google.com/specimen/Google+Sans) under the [SIL Open Font License](app/src/main/assets/licenses/google_sans.txt).
 
 "George Mason University" and "Pharos" are the marks of their respective owners and are used here only to say what this app talks to.
 

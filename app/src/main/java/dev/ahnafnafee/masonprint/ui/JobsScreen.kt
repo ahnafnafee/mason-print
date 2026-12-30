@@ -805,7 +805,7 @@ private fun JobRow(
                 settings.filter { it.restriction == null }.forEach { add(it.label) }
             }
             if (summary.isNotEmpty()) {
-                Text(summary.joinToString("  ·  "), style = MaterialTheme.typography.bodyMedium,
+                Text(summary.joinToString("  \u00B7  "), style = MaterialTheme.typography.bodyMedium,
                     color = if (checked) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val locked = settings.filter { it.restriction != null }
@@ -884,7 +884,7 @@ private fun LockedSetting(setting: QueuePrintSetting, onExplain: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Lucide.Lock, null, modifier = Modifier.size(16.dp))
-            Text("${setting.label} · fixed", style = MaterialTheme.typography.labelMedium)
+            Text("${setting.label} \u00B7 fixed", style = MaterialTheme.typography.labelMedium)
         }
     }
 }

@@ -12,25 +12,11 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.ahnafnafee.masonprint.R
 
-/**
- * DM Sans, variable, at 240 KB.
- *
- * A geometric sans with the open counters and low contrast the Expressive look asks for. The point
- * of taking the variable cut is that this scale asks for four weights: every one of them is drawn
- * by the font here, where a single static cut would have the renderer synthesise the other three by
- * smearing the one it has.
- *
- * `opsz` is pinned rather than left at its default. The axis is the designer's compensation for
- * size, tighter spacing and higher contrast as text grows, and DM Sans defaults it to 9, the small
- * end. Android does not track it automatically the way a browser's `font-optical-sizing: auto`
- * does, so leaving the default would set the 45 sp balance in a face drawn for footnotes. 14 is the
- * middle of where this app actually sets text.
- */
 private const val OpticalSize = 14f
 
 @OptIn(ExperimentalTextApi::class)
-private fun dmSans(weight: FontWeight) = Font(
-    R.font.dm_sans,
+private fun googleSans(weight: FontWeight) = Font(
+    R.font.google_sans,
     weight = weight,
     variationSettings = FontVariation.Settings(
         FontVariation.weight(weight.weight),
@@ -38,11 +24,11 @@ private fun dmSans(weight: FontWeight) = Font(
     ),
 )
 
-val DmSans = FontFamily(
-    dmSans(FontWeight.Normal),
-    dmSans(FontWeight.Medium),
-    dmSans(FontWeight.SemiBold),
-    dmSans(FontWeight.Bold),
+val GoogleSans = FontFamily(
+    googleSans(FontWeight.Normal),
+    googleSans(FontWeight.Medium),
+    googleSans(FontWeight.SemiBold),
+    googleSans(FontWeight.Bold),
 )
 
 /**
@@ -92,7 +78,7 @@ object MasonType {
      * number.
      */
     val money = TextStyle(
-        fontFamily = DmSans,
+        fontFamily = GoogleSans,
         fontWeight = FontWeight.Bold,
         fontSize = 19.sp,
         lineHeight = 21.sp,
@@ -101,7 +87,7 @@ object MasonType {
 
     /** The live cost readout in the upload sheet's cost dock. 24 / 32 · 700. */
     val monoCost = TextStyle(
-        fontFamily = DmSans,
+        fontFamily = GoogleSans,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 32.sp,
@@ -119,6 +105,7 @@ object MasonType {
 
     /** The status chip, purse chip, and tag face. 11.5 / 16 · 700. */
     val chip = TextStyle(
+        fontFamily = GoogleSans,
         fontWeight = FontWeight.Bold,
         fontSize = 11.5.sp,
         lineHeight = 16.sp,
@@ -131,7 +118,7 @@ object MasonType {
  *
  * Two things about the type table that survive into this file as deliberate choices:
  *
- *  * **Weights of 420 / 480 / 520 are `wght` axis positions, not named weights.** [DmSans] is
+ *  * **Weights of 420 / 480 / 520 are `wght` axis positions, not named weights.** [GoogleSans] is
  *    variable and pins `wght` per weight, so each role below takes the nearest named weight and an
  *    in-between position is one `FontVariation.weight` away. The *relationships* in the scale, hero
  *    above title above body above caption, are what make the hierarchy readable at a printer, and
@@ -148,7 +135,7 @@ object MasonType {
  * The sub-12 roles are all wire detail and timestamps, which is exactly what the diagnostics screen
  * is for.
  */
-private val MasonFontFamily = DmSans
+private val MasonFontFamily = GoogleSans
 
 val MasonTypography = Typography(
     displayLarge = TextStyle(
