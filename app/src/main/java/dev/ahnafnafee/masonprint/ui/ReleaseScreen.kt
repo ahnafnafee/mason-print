@@ -114,7 +114,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.CostPreview
-import dev.ahnafnafee.masonprint.core.FinishingEdits
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.HorizontalDivider
 import dev.ahnafnafee.masonprint.core.QueueCheck
 import dev.ahnafnafee.masonprint.core.ReleaseOutcome
 import dev.ahnafnafee.masonprint.core.ReleaseRecord
@@ -981,8 +982,7 @@ fun ConfirmRelease(
     val device = state.selectedDevice
     val priceKey = state.priceKey()
     val canReview = priceKey != null
-    var printOptions by remember(chosen.map { it.location }) { mutableStateOf(FinishingEdits()) }
-    val hasDraftOptions = printOptions != FinishingEdits()
+    var editLocations by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val canEditOptions = state.capabilities?.finishingUpdateAllowed != false
     val optionsEnabled = !state.mutating
     var answer by remember { mutableStateOf<PricedAnswer?>(null) }
@@ -1009,6 +1009,7 @@ fun ConfirmRelease(
         when {
             answer.priceFor(live.priceKey())?.releasable != true ->
                 session.notify("Something changed after that price. Check the new price, then release.")
+            live.loadingReleaseHistory || live.mutating -> Unit
             !confirmedAgain && live.unconfirmedReleases.isNotEmpty() -> askAgain = true
             else -> {
                 askAgain = false
@@ -1038,13 +1039,7 @@ fun ConfirmRelease(
             if (canReview) ReleaseReviewBar(
                 state = state,
                 preview = preview,
-                hasDraftOptions = hasDraftOptions,
-                canApplyOptions = canEditOptions && optionsEnabled && printOptions.changesAny(chosen),
                 again = unconfirmed.isNotEmpty(),
-                onApplyOptions = {
-                    session.applyFinishing(chosen, printOptions, onVerified = { printOptions = FinishingEdits() })
-                },
-                onDiscardOptions = { printOptions = FinishingEdits() },
                 onRetryPrice = {
                     session.askAboutCertificate(preview?.failure)
                     retryPrice++
@@ -1103,125 +1098,74 @@ fun ConfirmRelease(
                 )
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                val station = stationOf(device, state.host)
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionLabel("Release at this printer")
-                    PrinterBuildingDetails(station.building)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        RowAvatar(Icons.Filled.Print)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            stationRoom(station)?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
-                            MonoDetail(device.label)
-                            if (ReleaseHandoff.openedFromCode) {
-                                // §4 scenario 16: say how the printer was reached; it changes what the
-                                // service desk would check first.
-                                FactChip(
-                                    icon = Icons.Filled.QrCodeScanner,
-                                    label = "Opened from a code",
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            } else if (device.location == state.recentDevices.firstOrNull()) {
-                                FactChip(
-                                    icon = Icons.Filled.History,
-                                    label = "Last printer you used",
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
+            val station = stationOf(device, state.host)
+            val printerName = buildingName(station.building) ?: device.label
+            val printerDetails = listOfNotNull(stationRoom(station), device.label.takeUnless { it == printerName })
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text(printerName, style = MaterialTheme.typography.titleMedium)
+                            Text(printerDetails.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { router.push(Route.Release) }, enabled = optionsEnabled) { Text("Change printer") }
+                    }
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text("Pay with", style = MaterialTheme.typography.labelMedium)
+                            Text(state.fundingLabel, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        TextButton(onClick = { router.push(Route.CostCenters) }, enabled = optionsEnabled) { Text("Change payment") }
+                    }
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel(if (chosen.size == 1) "Document" else "${chosen.size} documents", Modifier.weight(1f))
+                if (chosen.size > 1) {
+                    TextButton(onClick = { editLocations = ArrayList(chosen.map { it.location }) }, enabled = optionsEnabled) {
+                        Text("Edit all options")
+                    }
+                }
+            }
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                    chosen.forEachIndexed { index, job ->
+                        if (index > 0) HorizontalDivider()
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(job.name ?: "Untitled document", style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                specLine(job).takeIf { it.isNotBlank() }?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
-                        }
-                    }
-                    val mayChangePrinter = !hasDraftOptions && !state.releasing && !state.updatingFinishing
-                    OutlinedButton(
-                        onClick = { router.push(Route.Release) },
-                        enabled = mayChangePrinter,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text("Change printer") }
-                    if (hasDraftOptions) {
-                        Text(
-                            "Apply or discard your print options before changing the printer.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    val funding = state.costCenter?.takeIf(String::isNotBlank)?.let { "Charge to $it" } ?: "Pay with your balance"
-                    Text(funding, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
-            chosen.singleOrNull()?.let { job ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SectionLabel("Document")
-                    Text(job.name ?: "Untitled document", style = MaterialTheme.typography.titleMedium)
-                    val details = listOfNotNull(
-                        queuePageCount(job),
-                        job.finishing?.pagesPerSide?.takeIf { it > 1 }?.let { "$it pages per side" },
-                    )
-                    if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                }
-            }
-
-            if (canReview) {
-                SectionLabel("Print options")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (chosen.size > 1) {
-                            Text("Applies to ${chosen.size} selected documents.", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        PrintOptionControls(chosen, printOptions, canEditOptions, optionsEnabled) { printOptions = it }
-                        if (canEditOptions && !optionsEnabled) {
-                            Text(
-                                "${state.busy}. Print options can change when it finishes.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (chosen.size > 1) {
-                SectionLabel("Selected documents")
-                chosen.forEach { job ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                job.name ?: "Untitled document",
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 2,
-                            )
-                            specLine(job).takeIf { it.isNotBlank() }?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { editLocations = arrayListOf(job.location) }, enabled = optionsEnabled) {
+                                Text(if (chosen.size == 1) "Print options" else "Options")
                             }
                         }
                     }
                 }
             }
 
-            val balance = state.balanceText
-            if (balance != null && balance.contains('-')) {
-                NoteCard(
-                    title = "Your balance is already $balance",
-                    body = "The server decides whether the selected funding source can pay.",
-                    icon = Icons.Filled.Payments,
-                    tone = MasonTone.Warn,
-                )
-            }
             // Print options are saved from this screen, and their refusal arrives here.
             state.failure?.let { FailureNote(it, onDismiss = session::dismissFailure) }
         }
     }
+    val jobsToEdit = chosen.filter { it.location in editLocations }
+    if (jobsToEdit.isNotEmpty()) {
+        PrintOptionsDialog(
+            jobs = jobsToEdit,
+            canEdit = canEditOptions,
+            enabled = optionsEnabled,
+            onDismiss = { editLocations = arrayListOf() },
+            onApply = { edits ->
+                if (session.applyFinishing(jobsToEdit, edits)) editLocations = arrayListOf()
+            },
+        )
+    }
+
 }
 
 /** What is known about the newest unanswered release of the selected documents. */
@@ -1237,11 +1181,7 @@ private fun unconfirmedSentence(records: List<ReleaseRecord>): String {
 private fun ReleaseReviewBar(
     state: AppState,
     preview: CostPreview?,
-    hasDraftOptions: Boolean,
-    canApplyOptions: Boolean,
     again: Boolean,
-    onApplyOptions: () -> Unit,
-    onDiscardOptions: () -> Unit,
     onRetryPrice: () -> Unit,
     onRelease: () -> Unit,
 ) {
@@ -1265,25 +1205,7 @@ private fun ReleaseReviewBar(
                     )
                     return@Column
                 }
-                hasDraftOptions -> {
-                    if (!canApplyOptions) {
-                        Text(
-                            if (state.mutating) "${state.busy}. You can apply these options when it finishes."
-                            else "These documents cannot take that change.",
-                            modifier = Modifier.announceChanges(),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(onClick = onApplyOptions, enabled = canApplyOptions) { Text("Apply print options") }
-                        TextButton(onClick = onDiscardOptions) { Text("Discard changes") }
-                    }
-                    return@Column
-                }
+
             }
             Row(
                 Modifier.fillMaxWidth(),

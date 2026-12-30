@@ -39,11 +39,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -67,7 +64,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -105,8 +101,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -167,7 +161,6 @@ fun JobsScreen(
     waitingDocuments: Int = 0,
 ) {
     var showReleased by rememberSaveable { mutableStateOf(false) }
-    var fundingOpen by rememberSaveable { mutableStateOf(false) }
     var printOptionLocations by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var cancelLocations by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var estimateJob by remember { mutableStateOf<Job?>(null) }
@@ -229,7 +222,7 @@ fun JobsScreen(
              * this button there deletes the worse of the two rather than teaching it to search.
              */
             onPrinter = { router.push(Route.Release) },
-            onChargeTo = { fundingOpen = true },
+            onChargeTo = { router.push(Route.CostCenters) },
             onPrintOptions = { printOptionLocations = ArrayList(chosen.filter { it.pending }.map { it.location }) },
             onEstimate = estimate,
             onCancelJobs = { cancelLocations = ArrayList(chosen.filter { it.pending }.map { it.location }) },
@@ -279,7 +272,7 @@ fun JobsScreen(
                     FundingStrip(
                         state = state,
                         reduced = reduced,
-                        onChooseFunding = { fundingOpen = true },
+                        onChooseFunding = { router.push(Route.CostCenters) },
                         onAddFunds = { router.push(Route.AddFunds) },
                     )
 
@@ -296,7 +289,6 @@ fun JobsScreen(
                     onSelectAll = { session.toggleSelectAll(showReleased = false) },
                     onClear = { session.clearSelection() },
                 )
-                TextButton(onClick = { router.push(Route.ReleasedJobs) }) { Text("Released jobs and charges") }
             }
 
             items(visible, key = { it.location }) { job ->
@@ -319,7 +311,6 @@ fun JobsScreen(
                     QueueEmpty(
                         state = state,
                         showReleased = showReleased,
-                        onPickDocument = onPickDocument,
                         onRetry = { session.refresh() },
                         onDiagnostics = { router.push(Route.Diagnostics) },
                     )
@@ -386,23 +377,12 @@ fun JobsScreen(
             onRetry = estimate,
             onChargeTo = {
                 closeEstimate()
-                fundingOpen = true
+                router.push(Route.CostCenters)
             },
         )
     }
 
-    if (fundingOpen) {
-        FundingPicker(
-            state = state,
-            onDismiss = { fundingOpen = false },
-            onSearch = session::searchCostCenters,
-            onRemove = { session.unsaveCostCenter(it) },
-            onPick = { code ->
-                session.setCostCenter(code)
-                fundingOpen = false
-            },
-        )
-    }
+
 }
 
 // --------------------------------------------------------------------------- strip
@@ -759,14 +739,12 @@ private fun QueueAge(count: Long?, loadedAt: Long, modifier: Modifier = Modifier
             count?.let { append("$it on the server") }
             if (loadedAt > 0L) {
                 if (isNotEmpty()) append("  ·  ")
-                append("read ").append(humanDuration(now - loadedAt)).append(" ago")
+                append(humanDuration(now - loadedAt)).append(" ago")
             }
-        }.ifBlank { "not read yet" },
+        }.ifBlank { "Loading queue" },
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = modifier,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
     )
 }
 
@@ -1002,6 +980,7 @@ internal fun specLine(job: PrintJob): String {
             (fin.copies ?: 1L).takeIf { it > 1L }?.let { "$it copies" },
             fin.duplex?.let { if (it) "double-sided" else "one-sided" },
             fin.pagesPerSide?.takeIf { it > 1 }?.let { "$it per side" },
+            fin.pageRange?.takeIf { it.isNotBlank() }?.let { "pages $it" },
         ).joinToString(" · ").ifBlank { null }
     }
     /*
@@ -1057,7 +1036,6 @@ private fun timingLine(job: PrintJob, readAt: Long, now: Long): String {
 private fun QueueEmpty(
     state: AppState,
     showReleased: Boolean,
-    onPickDocument: () -> Unit,
     onRetry: () -> Unit,
     onDiagnostics: () -> Unit,
 ) {
@@ -1134,16 +1112,9 @@ private fun QueueEmpty(
         else -> {
             EmptyState(
                 title = "Nothing waiting to print",
-                body = "Upload a document from this app, or share a file to Mason Print from any " +
-                    "other app. Jobs are held here for seven days, and you pay when you release " +
-                    "one at a printer.",
+                body = "Tap Upload or share a document to Mason Print to get started.",
                 icon = Icons.Filled.PrintDisabled,
             )
-            Spacer(Modifier.height(12.dp))
-            FilledTonalButton(onClick = onPickDocument, modifier = Modifier.fillMaxWidth()) {
-                ButtonGlyph(Icons.Filled.Add)
-                Text("Upload a document")
-            }
         }
     }
     Spacer(Modifier.height(24.dp))
@@ -1271,234 +1242,6 @@ private fun EstimateDialog(
         },
     )
 }
-
-/**
- * Who pays.
- *
- * Only [dev.ahnafnafee.masonprint.data.model.Capabilities.usableCostCenters] is offered, never the granted-only
- * view: on GMU the account's *own* cost centre arrives with `Grant: false`, so filtering by grant
- * hides the one code that actually works. `Active` is the flag that means "this code still accepts
- * charges" — legality itself is the server's decision at release, which is why a typed-in code that
- * appears nowhere in this list can still succeed.
- */
-@Composable
-private fun FundingPicker(
-    state: AppState,
-    onDismiss: () -> Unit,
-    onSearch: (String) -> Unit,
-    onRemove: (String) -> Unit,
-    onPick: (String?) -> Unit,
-) {
-    var draft by remember { mutableStateOf(state.costCenter.orEmpty()) }
-    val centres = state.capabilities?.usableCostCenters.orEmpty()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Work, null) },
-        title = { Text("Who pays for this?") },
-        text = {
-            // Scrollable: saved codes, the account's own list and search results together can be
-            // taller than a dialog, and a cut-off confirm button is no confirm button.
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SelectableFundingRow(
-                    label = "My own balance",
-                    supporting = state.purseBreakdown
-                        .joinToString(" · ") {
-                            "${it.name} ${state.capabilities?.formats?.money(it.amount) ?: it.amount}"
-                        }
-                        .ifBlank {
-                            /*
-                             * Which purse this actually is, said where the choice is made.
-                             *
-                             * The print system keeps its own bank (`PrintCenter."Bank"`), separate
-                             * from the campus card. A student holding money on their card and reading
-                             * $0.00 here concludes the app is broken, which is the most reliable way
-                             * to be wrong about this app: the number is exactly what `/logon`
-                             * returned, and at GMU that payload is literally
-                             * `"Balance":{"Amount":"0.00","Purses":[]}`.
-                             *
-                             * Said only when the number is zero and the server refuses top-ups,
-                             * which is the one combination that looks like a fault. A deployment
-                             * that takes payments in-app has an Add Funds button instead and needs
-                             * no explaining. (This used to be a third paragraph on the queue hero;
-                             * the hero is one row now, and this is the screen it was pointing at.)
-                             */
-                            val zero = (state.user?.balance?.let { it.amount ?: it.total } ?: 0.0) == 0.0
-                            val bank = state.capabilities?.bankName?.takeIf { it.isNotBlank() }
-                            if (zero && bank != null && state.capabilities?.canAddFunds != true) {
-                                "Your $bank balance — not your campus card"
-                            } else {
-                                state.balanceText ?: "Balance shown at the top of the screen"
-                            }
-                        },
-                    selected = draft.isBlank(),
-                    onClick = { draft = "" },
-                )
-                /*
-                 * Codes this phone remembers the account charging to. The server publishes no
-                 * directory of codes, so this is the only place the code a department handed out
-                 * lives between uses — including one typed by hand, which is saved the moment it is
-                 * charged to. Shown before the account's own list because these are the ones this
-                 * student actually uses; hidden for any code the server already lists, so no code
-                 * appears twice.
-                 */
-                val listed = centres.map { it.code.lowercase() }.toSet()
-                val saved = state.savedCostCenters.filter { it.code.lowercase() !in listed }
-                if (saved.isNotEmpty()) {
-                    SectionLabel("Saved for reuse")
-                    saved.forEach { entry ->
-                        SelectableFundingRow(
-                            label = entry.code,
-                            supporting = entry.description ?: "Saved on this phone",
-                            selected = draft.equals(entry.code, ignoreCase = true),
-                            onClick = { draft = entry.code },
-                            trailing = {
-                                // Removing a shortcut is not switching funding — the row is the
-                                // choice, the ✕ only edits the list of shortcuts.
-                                IconButton(onClick = { onRemove(entry.code) }) {
-                                    Icon(
-                                        Icons.Filled.Close,
-                                        contentDescription = "Remove ${entry.code} from saved",
-                                    )
-                                }
-                            },
-                        )
-                    }
-                }
-                centres.forEach { centre ->
-                    SelectableFundingRow(
-                        label = centre.code,
-                        supporting = listOfNotNull(
-                            centre.description,
-                            if (centre.granted) "Grant" else "Department account",
-                            // `Complete` is the server saying the code has every segment it needs, not a
-                            // yes/no on the student being allowed to use it — so this warns, it does not veto.
-                            if (!centre.complete) "Incomplete code. This server may refuse it" else null,
-                        ).joinToString("  ·  "),
-                        selected = draft.equals(centre.code, ignoreCase = true),
-                        onClick = { draft = centre.code },
-                    )
-                }
-                if (state.costCenterResults.isNotEmpty()) {
-                    SectionLabel("Found on this server")
-                    state.costCenterResults.forEach { centre ->
-                        SelectableFundingRow(
-                            label = centre.code,
-                            supporting = listOfNotNull(
-                                centre.description,
-                                if (!centre.active) "Not active" else null,
-                            ).joinToString("  ·  "),
-                            selected = draft.equals(centre.code, ignoreCase = true),
-                            onClick = { draft = centre.code },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    label = { Text("Department code") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, keyboardType = KeyboardType.Text),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch(draft) }),
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { onSearch(draft) },
-                            enabled = !state.searchingCostCenters && draft.isNotBlank(),
-                        ) {
-                            if (state.searchingCostCenters) {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Filled.Search, contentDescription = "Search cost centres")
-                            }
-                        }
-                    },
-                )
-                Text(
-                    "Type a code your department gave you, or search. Every code you charge to is " +
-                        "saved on this phone for next time. The server decides whether a code is " +
-                        "valid when the job is released, so a code that is not listed here can " +
-                        "still work.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        /*
-         * The confirm button names what it is about to do, rather than saying "Use this" and leaving
-         * the reader to work out which of the rows above "this" refers to.
-         *
-         * The other button is now a plain Cancel. It used to read "My own balance" and *apply* that
-         * — the same words as a row in the list directly above it, but a different control doing a
-         * different thing, so the dialog offered two ways to choose one option and no way to back
-         * out. Choosing is what the rows are for; a dismiss button dismisses.
-         */
-        confirmButton = {
-            TextButton(onClick = { onPick(draft.ifBlank { null }) }) {
-                Text(
-                    if (draft.isBlank()) "Use my own balance" else "Charge to ${draft.trim()}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/**
- * A pickable funding row.
- *
- * Not `ListItem`: in Material3 1.5 every `headlineContent` overload of it is deprecated, with the
- * headline moved into a trailing `content` lambda, so a row built on it compiles with a warning today
- * and breaks on the next bump. A `Surface` + `Row` is four lines and is not going anywhere.
- */
-@Composable
-private fun SelectableFundingRow(
-    label: String,
-    supporting: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            Modifier.padding(start = 12.dp, top = 10.dp, end = 4.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                if (selected) Icons.Filled.CheckCircle else Icons.AutoMirrored.Filled.HelpOutline,
-                null,
-                Modifier.size(18.dp),
-            )
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (supporting.isNotBlank()) {
-                    Text(
-                        supporting,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            trailing?.invoke()
-        }
-    }
-}
-
 
 // --------------------------------------------------------------------------- small pure helpers
 

@@ -11,7 +11,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.saveable.rememberSaveable
+import dev.ahnafnafee.masonprint.core.normalizePageRange
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -32,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.FinishingEdits
 import dev.ahnafnafee.masonprint.data.model.PrintJob
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PrintOptionsDialog(
     jobs: List<PrintJob>,
@@ -41,28 +50,56 @@ internal fun PrintOptionsDialog(
     onApply: (FinishingEdits) -> Unit,
 ) {
     var edits by remember(jobs.map { it.location }) { mutableStateOf(FinishingEdits()) }
+    val job = jobs.singleOrNull()
+    val editableRange = job?.supportedFinishing?.pageRange == true
+    val total = job?.let { if (it.awaitingPageCount) null else it.stats.totalPages }
+        ?.takeIf { it > 0 }
+    val currentRange = job?.finishing?.pageRange.orEmpty()
+    var rangeDraft by rememberSaveable(job?.location, currentRange) { mutableStateOf(currentRange) }
+    val normalized = normalizePageRange(rangeDraft, total)
+    val valid = !editableRange || rangeDraft == currentRange || normalized != null
+    val wanted = edits.copy(pageRange = normalized.takeIf { editableRange && rangeDraft != currentRange &&
+        it != normalizePageRange(currentRange) })
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Print options") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(
-                    jobs.singleOrNull()?.let { it.name ?: "Untitled document" } ?: "${jobs.size} documents",
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                PrintOptionControls(jobs, edits, canEdit, enabled) { edits = it }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            val maxContentHeight = (maxHeight - 112.dp).coerceAtLeast(0.dp)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Print options", style = MaterialTheme.typography.headlineSmall)
+                Column(Modifier.heightIn(max = maxContentHeight).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(job?.let { it.name ?: "Untitled document" } ?: "Applies to ${jobs.size} documents",
+                        style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    PrintOptionControls(jobs, edits, canEdit, enabled) { edits = it }
+                    if (editableRange) {
+                        OutlinedTextField(
+                            value = rangeDraft,
+                            onValueChange = { rangeDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Pages to print") },
+                            placeholder = { Text("All pages") },
+                            supportingText = { Text(if (!valid) {
+                                total?.let { "Enter pages from 1 to $it, such as 2,4-6." }
+                                    ?: "Enter page numbers or ranges, such as 2,4-6."
+                            } else "Leave blank for all pages. Example: 2,4-6.") },
+                            isError = !valid,
+                            singleLine = true,
+                            enabled = canEdit && enabled,
+                        )
+                    } else if (job != null) {
+                        PrintOptionNote(if (job.awaitingPageCount) "Page selection is available after processing if supported."
+                            else "Page selection is unavailable for this document.")
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Button(onClick = { onApply(wanted) }, enabled = canEdit && enabled && valid && wanted.changesAny(jobs)) {
+                        Text("Save options")
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Button(onClick = { onApply(edits) }, enabled = canEdit && enabled && edits.changesAny(jobs)) {
-                Text("Apply")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-    )
+        }
+    }
 }
 
 @Composable

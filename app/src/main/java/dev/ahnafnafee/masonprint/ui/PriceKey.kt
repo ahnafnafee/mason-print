@@ -48,6 +48,7 @@ internal val CostPreview.releasable: Boolean get() = !failed && !blocked && fail
 /** Why Release is off, in words for the screen and for TalkBack. Null when it is on. */
 internal fun releaseWaitReason(state: AppState, preview: CostPreview?): String? = when {
     state.releasing -> "Releasing"
+    state.loadingReleaseHistory -> "Checking recent releases"
     state.mutating -> "${state.busy}. You can release when it finishes."
     preview == null -> "Checking the price"
     !preview.releasable -> "Release needs a price first"

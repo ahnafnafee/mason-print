@@ -17,13 +17,16 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+val previewApk = providers.gradleProperty("previewApk").map { it.toBoolean() }.orElse(false)
+
 android {
     namespace = "dev.ahnafnafee.masonprint"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.ahnafnafee.masonprint"   // deliberately != com.pharossystems.pharosprint,
-        minSdk = 26                        // so the clone installs beside the stock app (CLONE-PLAN §5)
+        applicationId = if (previewApk.get()) "dev.ahnafnafee.masonprint.preview" else "dev.ahnafnafee.masonprint"
+        manifestPlaceholders["launcherLabel"] = if (previewApk.get()) "Mason Print Preview" else "@string/app_name"
+        minSdk = 26
         targetSdk = 36
         // The release workflow drives these with -PversionCode/-PversionName; the literals are what
         // a local build gets.

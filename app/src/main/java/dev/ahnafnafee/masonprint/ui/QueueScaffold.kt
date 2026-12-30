@@ -54,6 +54,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -272,7 +274,6 @@ internal fun QueueScaffold(
                                 expanded = menuOpen,
                                 onDismiss = { menuOpen = false },
                                 onLogOff = { loggingOff = true },
-                                session = session,
                                 router = router,
                             )
                         }
@@ -384,7 +385,7 @@ internal fun QueueScaffold(
     if (loggingOff) {
         AlertDialog(
             onDismissRequest = { loggingOff = false },
-            title = { Text("Log off?") },
+            title = { Text("Sign out?") },
             text = { Text(signOutEffects(state), Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
                 TextButton(onClick = {
@@ -392,39 +393,30 @@ internal fun QueueScaffold(
                     // `signOut()` actually calls the server's `/logout`. The stock client never did, which
                     // left the abandoned cookie valid (docs/FINDINGS.md §10 S4).
                     session.signOut()
-                }) { Text("Log off") }
+                }) { Text("Sign out") }
             },
             dismissButton = { TextButton(onClick = { loggingOff = false }) { Text("Stay signed in") } },
         )
     }
 }
 
-/** The overflow, in the order the prototype lists it (`P:1430–1439`), with nothing added to it. */
 @Composable
 private fun QueueOverflow(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onLogOff: () -> Unit,
-    session: Session,
     router: Router,
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
-            text = { Text("Released jobs") },
+            text = { Text("Released jobs and charges") },
+            leadingIcon = { Icon(Icons.Filled.History, null) },
             onClick = { onDismiss(); router.push(Route.ReleasedJobs) },
         )
         DropdownMenuItem(
             text = { Text("Browse printers") },
             leadingIcon = { Icon(Icons.Filled.Print, null) },
             onClick = { onDismiss(); router.push(Route.Release) },
-        )
-        DropdownMenuItem(
-            text = { Text("Refresh") },
-            leadingIcon = { Icon(Icons.Filled.Refresh, null) },
-            onClick = {
-                onDismiss()
-                session.refresh()
-            },
         )
         DropdownMenuItem(
             text = { Text("Account") },
@@ -434,6 +426,7 @@ private fun QueueOverflow(
                 router.push(Route.Account)
             },
         )
+        HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Diagnostics") },
             leadingIcon = { Icon(Icons.Filled.BugReport, null) },
@@ -444,7 +437,7 @@ private fun QueueOverflow(
             },
         )
         DropdownMenuItem(
-            text = { Text("Print Center (web)") },
+            text = { Text("Print Center website") },
             leadingIcon = { Icon(Icons.Filled.Language, null) },
             onClick = {
                 onDismiss()
@@ -453,8 +446,9 @@ private fun QueueOverflow(
                 router.push(Route.PrintCenter)
             },
         )
+        HorizontalDivider()
         DropdownMenuItem(
-            text = { Text("Log off") },
+            text = { Text("Sign out") },
             leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
             onClick = {
                 onDismiss()

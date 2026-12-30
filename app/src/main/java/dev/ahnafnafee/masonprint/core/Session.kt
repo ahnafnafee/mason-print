@@ -95,6 +95,7 @@ data class AppState(
      * a dialog, so the cost preview and the release cannot disagree.
      */
     val costCenter: String? = null,
+    val fundingChosenManually: Boolean = false,
     /**
      * Live results from `GET {UserUri}/costcenters?search=`, kept separate from the logon snapshot
      * in `Capabilities.grantedCostCenters` because they are different things: the snapshot is what
@@ -182,6 +183,7 @@ data class AppState(
     /** Per-job outcome of the release that just happened, for the Result screen. */
     val outcome: ReleaseOutcome? = null,
     val releaseHistory: List<ReleaseRecord> = emptyList(),
+    val loadingReleaseHistory: Boolean = false,
     /** Recent statement rows for Released Jobs. Null until the first successful read. */
     val releaseTransactions: List<Transaction>? = null,
     val checkingReleaseHistory: Boolean = false,
@@ -564,7 +566,7 @@ class Session(private val graph: AppGraph) {
     }
 
     fun clearReleaseHistory() {
-        if (_state.value.releasing || _state.value.cancellingReleaseId != null) {
+        if (_state.value.loadingReleaseHistory || _state.value.releasing || _state.value.cancellingReleaseId != null) {
             notify("Receipts can be cleared once the current request finishes.")
             return
         }
@@ -596,7 +598,7 @@ class Session(private val graph: AppGraph) {
     private suspend fun checkReleaseHistory() {
         val target = graph.target ?: return
         val key = activityKey() ?: return
-        if (!_state.value.signedIn || !receiptChecks.tryLock()) return
+        if (!_state.value.signedIn || _state.value.loadingReleaseHistory || !receiptChecks.tryLock()) return
         fun current() = graph.target === target && activityKey() == key && _state.value.signedIn
         try {
             _state.update { it.copy(checkingReleaseHistory = true, releaseHistoryFailure = null) }
@@ -732,7 +734,6 @@ class Session(private val graph: AppGraph) {
             settings = restored.snapshot.settingsBody?.let {
                 runCatching { SettingsDocument(it.toJsonObject()) }.getOrNull()
             }
-            val history = restored.user?.let { loadReleaseHistory(target.savedAddress, it.accountKey) }.orEmpty()
             _state.update {
                 it.copy(
                     jobs = restored.jobsPage?.items.orEmpty(),
@@ -740,7 +741,6 @@ class Session(private val graph: AppGraph) {
                     nextJobsPage = null,
                     loadedAt = restored.snapshot.savedAt,
                     user = restored.user ?: it.user,
-                    releaseHistory = history,
                     capabilities = restored.capabilities ?: it.capabilities,
                     apiVersion = restored.snapshot.apiVersion ?: it.apiVersion,
                     stale = true,
@@ -776,16 +776,16 @@ class Session(private val graph: AppGraph) {
 
     /** What this phone remembers about [account]. */
     private fun AppState.withAccountPrefs(account: String): AppState = copy(
-        /*
-         * Restore *this* account's saved funding source. Sign-out drops the in-memory
-         * state, so without this a student who always charges a department got their own
-         * balance back every time they logged in again.
-         */
-        costCenter = graph.prefs.costCenterFor(account),
         favouriteDevices = graph.prefs.favouriteDevicesFor(account),
         recentDevices = graph.prefs.recentDevicesFor(account),
         savedCostCenters = graph.prefs.savedCostCentersFor(account),
-    )
+        fundingChosenManually = false,
+    ).withDepartmentDefault(account)
+
+    private fun AppState.withDepartmentDefault(account: String): AppState =
+        if (fundingChosenManually) this else copy(costCenter = defaultDepartmentCode(
+            graph.prefs.costCenterFor(account), savedCostCenters.map { it.code }, user?.costCenters.orEmpty(),
+        ))
 
     /** The settings document, or null. Capped, because nothing it adds is worth a long wait. */
     private suspend fun readSettings(target: PharosTarget): SettingsDocument? =
@@ -948,45 +948,37 @@ class Session(private val graph: AppGraph) {
     }
 
     private suspend fun authenticate(target: PharosTarget, creds: Credentials, restoring: Boolean, attempt: AuthAttempt) {
-        // Anonymous, so it need not wait for the logon. On the session scope, so a rejected sign-in
-        // can show its answer now and still learn about single sign-on a moment later.
-        val server = if (settings == null) scope.async { readSettings(target) } else null
-        try {
-            val result = if (restoring) resume(target, creds) else {
-                graph.api.credentials = creds
-                graph.api.logon(target, creds)
-            }
-            when (result) {
-                is ApiResult.Ok -> enterReady(target, result.value, creds, attempt, settings ?: server?.await())
+        val result = if (restoring) resume(target, creds) else {
+            graph.api.credentials = creds
+            graph.api.logon(target, creds)
+        }
+        when (result) {
+            is ApiResult.Ok -> enterReady(target, result.value, creds, attempt, settings)
 
-                is ApiResult.Err -> {
-                    if (_state.value.auth !== attempt) return
-                    /*
-                     * A silent restore that failed because the network is gone is not a sign-out:
-                     * the cookie may still be perfectly alive. With a cached queue on screen the
-                     * honest state is Ready + stale — the offline card and the aged hero — so a
-                     * student underground still sees their held jobs. Only an answer from the
-                     * server (bad password, revoked session) sends this to the sign-in form.
-                     */
-                    val offline = result.failure is PharosFailure.Offline || result.failure is PharosFailure.Timeout
-                    if (restoring && offline && canShowSavedQueue()) {
-                        showSavedQueue(creds)
-                    } else {
-                        graph.api.credentials = null
-                        failAuth(attempt, result.failure)
-                    }
-                    /*
-                     * The CAS fallback under the error card is gated on `capabilities.sso`, and the
-                     * restore path reaches this line without ever having probed (a persisted host
-                     * goes straight to `SignedOut`), so without this a GMU user whose session expired
-                     * would never see the button that gets them to `login.gmu.edu`.
-                     */
-                    if (server != null) scope.launch { publishServer(target, server.await()) }
+            is ApiResult.Err -> {
+                if (_state.value.auth !== attempt) return
+                /*
+                 * A silent restore that failed because the network is gone is not a sign-out:
+                 * the cookie may still be perfectly alive. With a cached queue on screen the
+                 * honest state is Ready + stale — the offline card and the aged hero — so a
+                 * student underground still sees their held jobs. Only an answer from the
+                 * server (bad password, revoked session) sends this to the sign-in form.
+                 */
+                val offline = result.failure is PharosFailure.Offline || result.failure is PharosFailure.Timeout
+                if (restoring && offline && canShowSavedQueue()) {
+                    showSavedQueue(creds)
+                } else {
+                    graph.api.credentials = null
+                    failAuth(attempt, result.failure)
                 }
+                /*
+                 * The CAS fallback under the error card is gated on `capabilities.sso`, and the
+                 * restore path reaches this line without ever having probed (a persisted host
+                 * goes straight to `SignedOut`), so without this a GMU user whose session expired
+                 * would never see the button that gets them to `login.gmu.edu`.
+                 */
+                if (settings == null && !_state.value.signedIn) scope.launch { publishServer(target, readSettings(target)) }
             }
-        } catch (e: CancellationException) {
-            server?.cancel()
-            throw e
         }
     }
 
@@ -998,7 +990,7 @@ class Session(private val graph: AppGraph) {
     private suspend fun resume(target: PharosTarget, creds: Credentials): ApiResult<PharosUser> {
         if (graph.cookieJar.loadForRequest(target.root).isNotEmpty()) {
             graph.api.credentials = null
-            when (val byCookie = graph.api.refreshUser(target, includeBalance = true)) {
+            when (val byCookie = graph.api.refreshUser(target, includeBalance = false)) {
                 is ApiResult.Ok -> if (byCookie.value.accountKey == graph.prefs.lastAccount) {
                     graph.api.credentials = creds
                     return byCookie
@@ -1022,7 +1014,7 @@ class Session(private val graph: AppGraph) {
      * leaves the old state or the new one and nothing in between. Shared by the password, the silent
      * restore and the web session, which has no [creds].
      */
-    private suspend fun enterReady(
+    private fun enterReady(
         target: PharosTarget,
         user: PharosUser,
         creds: Credentials?,
@@ -1030,8 +1022,6 @@ class Session(private val graph: AppGraph) {
         doc: SettingsDocument?,
     ) {
         val account = user.accountKey
-        val history = loadReleaseHistory(target.savedAddress, account)
-        val encrypted = graph.secrets.awaitEncryption()
         val restoring = attempt.kind == AuthAttempt.Kind.Restoring
         if (_state.value.auth !== attempt) return
 
@@ -1054,7 +1044,9 @@ class Session(private val graph: AppGraph) {
                 selectedDevice = if (same) it.selectedDevice else null,
                 transactions = if (same) it.transactions else emptyList(),
                 outcome = null,
-                releaseHistory = history,
+                releaseHistory = emptyList(),
+                loadingReleaseHistory = true,
+                balanceStale = user.balance == null,
                 releaseTransactions = null,
                 releaseHistoryFailure = null,
                 checkingReleaseHistory = false,
@@ -1064,8 +1056,6 @@ class Session(private val graph: AppGraph) {
                 readFailure = null,
                 notice = when {
                     creds == null -> "Signed in with single sign-on. You will be asked again after the app restarts."
-                    creds.rememberMe && !encrypted ->
-                        "Signed in for this session. Secure storage is unavailable, so your password was not saved."
                     restoring -> "Signed in as ${user.preferredName.ifBlank { creds.username }}"
                     else -> null
                 },
@@ -1075,16 +1065,32 @@ class Session(private val graph: AppGraph) {
         if (!restoring) {
             // On the session scope: there is no Cancel left to race, and sign-out waits for it.
             scope.launch(graph.ioDispatcher) {
-                if (creds != null && creds.rememberMe) graph.secrets.saveCredentials(creds)
-                else graph.secrets.forgetCredentialOnly()
+                if (creds != null && creds.rememberMe) {
+                    if (graph.secrets.awaitEncryption()) graph.secrets.saveCredentials(creds)
+                    else if (_state.value.user?.accountKey == account) {
+                        notify("Secure storage is unavailable. Your password was not saved.")
+                    }
+                } else graph.secrets.forgetCredentialOnly()
             }
         }
+        loadReceiptsInBackground(target, account)
         scope.launch { showCachedDevices() }
         scope.launch { offerUnfinishedUploads(target) }
         refresh(jobsFirst = true)
     }
 
-    private fun canShowSavedQueue(): Boolean = _state.value.let { it.user != null && it.jobs.isNotEmpty() }
+    private fun loadReceiptsInBackground(target: PharosTarget, account: String) {
+        scope.launch {
+            val history = loadReleaseHistory(target.savedAddress, account)
+            _state.update {
+                if (graph.target === target && it.signedIn && it.user?.accountKey == account) {
+                    it.copy(releaseHistory = history, loadingReleaseHistory = false)
+                } else it
+            }
+        }
+    }
+
+    private fun canShowSavedQueue(): Boolean = _state.value.let { it.user != null && it.hasQueue }
 
     /** Ready, offline and marked stale. The next read signs in again with [creds]. */
     private fun showSavedQueue(creds: Credentials?) {
@@ -1092,9 +1098,13 @@ class Session(private val graph: AppGraph) {
         retryAuth = null
         _state.update {
             val account = it.user?.accountKey
-            val ready = it.copy(phase = Phase.Ready, auth = null, failure = null, stale = true, balanceStale = true)
+            val ready = it.copy(phase = Phase.Ready, auth = null, failure = null, stale = true, balanceStale = true,
+                loadingReleaseHistory = account != null)
             (if (account == null) ready else ready.withAccountPrefs(account)).withLastPrinter()
         }
+        val account = _state.value.user?.accountKey
+        val target = graph.target
+        if (account != null && target != null) loadReceiptsInBackground(target, account)
     }
 
     /**
@@ -1181,7 +1191,7 @@ class Session(private val graph: AppGraph) {
                 is ApiResult.Ok -> if (result.value.accountKey == UnknownAccount) {
                     rejectWebSession(target, attempt, PharosFailure.NotFound("no user"))
                 } else {
-                    enterReady(target, result.value, creds = null, attempt = attempt, doc = settings ?: readSettings(target))
+                    enterReady(target, result.value, creds = null, attempt = attempt, doc = settings)
                 }
             }
         }
@@ -1249,8 +1259,8 @@ class Session(private val graph: AppGraph) {
         fun current() = gate.isCurrent(epoch) && graph.target === target && _state.value.signedIn
         val server = if (settings == null) async { readSettings(target) } else null
         // An offline cold start has no user route yet. Restore it before asking for jobs.
-        val restored = if (target.userUri == null) graph.api.refreshUser(target, includeBalance = true) else null
-        val userRead = async { restored ?: graph.api.refreshUser(target, includeBalance = true) }
+        val restored = if (target.userUri == null) graph.api.refreshUser(target, includeBalance = false) else null
+        val userRead = async { if (restored is ApiResult.Err) restored else graph.api.refreshUser(target, includeBalance = true) }
         val jobs: ApiResult<Page<PrintJob>> = if (restored is ApiResult.Err) restored else readLoadedQueue(target)
         if (current()) when (jobs) {
             is ApiResult.Ok -> applyJobsPage(jobs.value)
@@ -1285,7 +1295,7 @@ class Session(private val graph: AppGraph) {
                     // Everything answered, so the connection is back. Refusals and the certificate
                     // question are still true and stay.
                     failure = if (jobs is ApiResult.Ok) it.failure?.takeUnless { f -> f.retryable } else it.failure,
-                )
+                ).withDepartmentDefault(user.value.accountKey)
 
                 is ApiResult.Err -> {
                     val problem = user.failure
@@ -2039,11 +2049,11 @@ class Session(private val graph: AppGraph) {
      */
     fun setCostCenter(code: String?) {
         val trimmed = code?.trim()?.takeIf { it.isNotEmpty() }
-        _state.update { it.copy(costCenter = trimmed) }
+        _state.update { it.copy(costCenter = trimmed, fundingChosenManually = true) }
         // Remembered against the signed-in account, so it comes back on the next sign-in.
         val account = _state.value.user?.accountKey ?: graph.prefs.lastAccount
         if (account != null) scope.launch {
-            graph.prefs.setCostCenterFor(account, trimmed)
+            if (trimmed != null) graph.prefs.setCostCenterFor(account, trimmed)
             /*
              * Charging to a code is also a vote to use it again. The code is saved with whatever
              * description any loaded list knows, so the next "Pay with" offers it as a tap instead
@@ -2091,11 +2101,14 @@ class Session(private val graph: AppGraph) {
             notify("Sign in first.")
             return
         }
+        if (_state.value.searchingCostCenters) return
+        val account = _state.value.user?.accountKey
+        fun current() = graph.target === target && _state.value.signedIn && _state.value.user?.accountKey == account
+        _state.update { it.copy(searchingCostCenters = true) }
         scope.launch {
-            _state.update { it.copy(searchingCostCenters = true) }
             try {
                 when (val result = graph.api.costCenters(target, query, pageSize = 12)) {
-                    is ApiResult.Ok -> _state.update { state ->
+                    is ApiResult.Ok -> if (current()) _state.update { state ->
                         state.copy(
                             costCenterResults = (state.costCenterResults + result.value)
                                 .distinctBy { it.code }
@@ -2104,11 +2117,11 @@ class Session(private val graph: AppGraph) {
                         )
                     }
 
-                    is ApiResult.Err ->
+                    is ApiResult.Err -> if (current())
                         notify("This server did not answer the cost-centre search. You can still type the code.")
                 }
             } finally {
-                _state.update { it.copy(searchingCostCenters = false) }
+                if (current()) _state.update { it.copy(searchingCostCenters = false) }
             }
         }
     }
@@ -2148,6 +2161,10 @@ class Session(private val graph: AppGraph) {
         val device = before.selectedDevice
         if (target == null || !before.signedIn) {
             notify("Sign in first.")
+            return
+        }
+        if (before.loadingReleaseHistory) {
+            notify("Checking recent releases. Try again in a moment.")
             return
         }
         if (jobs.isEmpty()) {
@@ -2334,6 +2351,16 @@ class Session(private val graph: AppGraph) {
             notify("Some of those documents are no longer waiting. Check the queue and try again.")
             return false
         }
+        if (edits.pageRange != null) {
+            val job = jobs.singleOrNull()
+            val total = job?.takeUnless { it.awaitingPageCount }?.stats?.totalPages?.takeIf { it > 0 }
+            if (job?.supportedFinishing?.pageRange != true ||
+                normalizePageRange(edits.pageRange, total) != edits.pageRange
+            ) {
+                notify("Choose a valid page range for one supported document.")
+                return false
+            }
+        }
         if (!edits.changesAny(jobs)) {
             notify("Those print options are already set, or cannot be changed for this document.")
             return false
@@ -2425,7 +2452,8 @@ class Session(private val graph: AppGraph) {
                                     fin.mono != wanted.mono ||
                                     fin.duplex != wanted.duplex ||
                                     (fin.copies ?: 1L) != wanted.copies ||
-                                    (fin.pagesPerSide ?: 1L) != wanted.pagesPerSide
+                                    (fin.pagesPerSide ?: 1L) != wanted.pagesPerSide ||
+                                    normalizePageRange(fin.pageRange.orEmpty()) != normalizePageRange(wanted.pageRange.orEmpty())
                             }
                         if (unverified) break@pass
                     }

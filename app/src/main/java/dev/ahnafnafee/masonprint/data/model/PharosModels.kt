@@ -509,12 +509,14 @@ data class SupportedFinishing(
     val color: Boolean? = null,
     val duplex: Boolean? = null,
     val copies: Boolean? = null,
+    val pageRange: Boolean? = null,
 ) {
     companion object {
         fun from(o: JsonObject?) = SupportedFinishing(
             color = o?.boolIn("Color", "Mono"),
             duplex = o?.boolIn("Duplex"),
             copies = o?.boolIn("Copies"),
+            pageRange = o?.boolIn("PageRange"),
         )
     }
 }
