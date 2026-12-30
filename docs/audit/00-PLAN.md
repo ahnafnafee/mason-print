@@ -469,7 +469,7 @@ There are 268 unit tests today and none covers a timeout, a stall, a cancellatio
 | A refresh requested while busy still runs | S-03 | After phase 3; needs `kotlinx-coroutines-test` |
 | A throwing launcher leaves no op held | S-01 | After phase 3 |
 
-CI: add a minified `assembleRelease` to `ci.yml` so R8 problems with kotlinx.serialization and OkHttp show up before a release tag.
+Run `:app:assembleRelease` locally to catch R8 issues with kotlinx.serialization and OkHttp. GitHub Actions changes are deferred.
 
 ---
 
