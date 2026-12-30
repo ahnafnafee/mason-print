@@ -21,7 +21,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -36,7 +36,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -68,7 +68,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -76,7 +75,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -93,6 +91,7 @@ import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
 import dev.ahnafnafee.masonprint.ui.theme.MasonType
 import dev.ahnafnafee.masonprint.ui.theme.SelectedCardCorner
+import dev.ahnafnafee.masonprint.ui.theme.ThemeChoice
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 import java.time.Duration
 import java.time.Instant
@@ -210,7 +209,7 @@ fun JobsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(contentPadding),
-            contentPadding = MasonScreenPadding,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "head") {
@@ -701,7 +700,7 @@ private fun ListHeader(
              * them. The heading above changes with it, so the two always agree.
              */
             TextButton(onClick = { onToggleShowReleased(!showReleased) }) {
-                Text(if (showReleased) "Show waiting only" else "Show all queue jobs")
+                Text(if (showReleased) "Waiting only" else "Show all")
             }
         }
     }
@@ -712,10 +711,10 @@ private fun QueueAge(count: Long?, loadedAt: Long, modifier: Modifier = Modifier
     val now = rememberNow()
     Text(
         buildString {
-            count?.let { append("$it on the server") }
+            count?.let { append("$it ${if (it == 1L) "job" else "jobs"}") }
             if (loadedAt > 0L) {
                 if (isNotEmpty()) append("  Â·  ")
-                append(humanDuration(now - loadedAt)).append(" ago")
+                append(if (now - loadedAt < 60_000L) "Updated just now" else "Updated ${humanDuration(now - loadedAt)} ago")
             }
         }.ifBlank { "Loading queue" },
         style = MaterialTheme.typography.labelSmall,
@@ -762,11 +761,11 @@ private fun JobRow(
     var restriction by remember(job.id) { mutableStateOf<QueuePrintSetting?>(null) }
 
     Card(
-        modifier = Modifier.fillMaxWidth().selectable(
-            selected = checked,
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = checked,
             enabled = job.pending,
             role = Role.Checkbox,
-            onClick = { onToggle(!checked) },
+            onValueChange = onToggle,
         ),
         shape = RoundedCornerShape(radius),
         colors = CardDefaults.cardColors(
@@ -775,78 +774,74 @@ private fun JobRow(
             contentColor = if (checked) MaterialTheme.colorScheme.onSecondaryContainer
                 else MaterialTheme.colorScheme.onSurface,
         ),
-        border = if (checked) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = if (ThemeChoice.highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
     ) {
-        BoxWithConstraints(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 4.dp)) {
-            val stackPrice = maxWidth < 280.dp * LocalDensity.current.fontScale
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Checkbox(
-                        checked = checked,
-                        onCheckedChange = null,
-                        enabled = job.pending,
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            job.name ?: "Untitled document",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val summary = queuePageCount(job) ?: when {
-                            job.isProcessing -> "Preparing document"
-                            job.analysisFailed -> "Page count unavailable"
-                            else -> null
-                        }
-                        summary?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    if (!stackPrice) JobPrice(job, state)
+        Column(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = job.pending,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+                Text(
+                    job.name ?: "Untitled document",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val summary = buildList {
+                val range = job.finishing?.pageRange?.takeIf { it.isNotBlank() }
+                val pages = range?.let { "Pages $it" } ?: queuePageCount(job) ?: when {
+                    job.isProcessing -> "Preparing document"
+                    job.analysisFailed -> "Page count unavailable"
+                    else -> null
                 }
-                if (stackPrice) JobPrice(job, state, inline = true)
-
-                if (settings.isNotEmpty()) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        settings.forEach { setting ->
-                            QueueSettingChip(setting, onExplain = { restriction = setting })
-                        }
+                pages?.let { add(it) }
+                settings.filter { it.restriction == null }.forEach { add(it.label) }
+            }
+            if (summary.isNotEmpty()) {
+                Text(summary.joinToString("  ·  "), style = MaterialTheme.typography.bodyMedium,
+                    color = if (checked) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val locked = settings.filter { it.restriction != null }
+            if (locked.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    locked.forEach { setting ->
+                        LockedSetting(setting, onExplain = { restriction = setting })
                     }
                 }
-
-                if (status.label != MasonJobStatus.Held || job.needsPassword) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (status.label != MasonJobStatus.Held) StatusChip(status.icon, status.label, status.tone)
-                        if (job.needsPassword) FactChip(Lucide.EyeOff, "Needs its password", tone = MasonTone.Warn)
-                    }
+            }
+            if (status.label != MasonJobStatus.Held || job.needsPassword) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (status.label != MasonJobStatus.Held) StatusChip(status.icon, status.label, status.tone)
+                    if (job.needsPassword) FactChip(Lucide.EyeOff, "Needs its password", tone = MasonTone.Warn)
                 }
-                // Pending jobs use the shared Pay with choice; a saved code is historical metadata.
-                if (job.isReleased) job.costCenterCode?.takeIf { it.isNotBlank() }?.let {
-                    Text("Cost center: $it", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                JobTiming(job, state.loadedAt)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+            }
+            // Pending jobs use the shared Pay with choice; a saved code is historical metadata.
+            if (job.isReleased) job.costCenterCode?.takeIf { it.isNotBlank() }?.let {
+                Text("Cost center: $it", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            JobTiming(job, state.loadedAt)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                JobPrice(job, state)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (job.pending) TextButton(
                         onClick = onPrintOptions,
                         modifier = Modifier.semantics { contentDescription = "Print options for ${job.name ?: "this document"}" },
                     ) {
                         ButtonGlyph(Lucide.SlidersHorizontal)
-                        Text("Print options")
+                        Text("Options")
                     }
                     TextButton(
                         onClick = onPreview,
@@ -875,48 +870,27 @@ private fun JobRow(
 }
 
 @Composable
-private fun QueueSettingChip(setting: QueuePrintSetting, onExplain: () -> Unit) {
-    val locked = setting.restriction != null
-    val colours = currentMasonColors
-    val (background, foreground) = when {
-        locked -> colours.warnContainer to colours.onWarnContainer
-        setting.kind == QueueSettingKind.Colour -> colours.colourPrintContainer to colours.onColourPrintContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val icon = if (locked) Lucide.Lock else when (setting.kind) {
-        QueueSettingKind.Colour -> Lucide.Palette
-        QueueSettingKind.Mono -> Lucide.Blend
-        QueueSettingKind.Sides -> Lucide.Layers2
-        QueueSettingKind.Copies -> Lucide.Copy
-        QueueSettingKind.Layout -> Lucide.LayoutGrid
-    }
-    val label = setting.label + if (locked) " Â· fixed" else ""
-    val content: @Composable () -> Unit = {
+private fun LockedSetting(setting: QueuePrintSetting, onExplain: () -> Unit) {
+    Surface(
+        onClick = onExplain,
+        shape = MaterialTheme.shapes.small,
+        color = currentMasonColors.warnContainer,
+        contentColor = currentMasonColors.onWarnContainer,
+        modifier = Modifier.semantics { contentDescription = "${setting.label}, fixed by the server. Show details" },
+    ) {
         Row(
             Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, null, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            Icon(Lucide.Lock, null, modifier = Modifier.size(16.dp))
+            Text("${setting.label} · fixed", style = MaterialTheme.typography.labelMedium)
         }
-    }
-    if (locked) {
-        Surface(
-            onClick = onExplain,
-            shape = MaterialTheme.shapes.small,
-            color = background,
-            contentColor = foreground,
-            modifier = Modifier.semantics { contentDescription = "${setting.label}, fixed by the server. Show details" },
-            content = content,
-        )
-    } else {
-        Surface(shape = MaterialTheme.shapes.small, color = background, contentColor = foreground, content = content)
     }
 }
 
 @Composable
-private fun JobPrice(job: PrintJob, state: AppState, inline: Boolean = false) {
+private fun JobPrice(job: PrintJob, state: AppState) {
     val amount = if (job.costUnknown) "â€”" else moneyOf(state, job.cost)
     val label = when {
         job.costUnknown && stillAwaitsCosting(job) -> "calculating"
@@ -928,20 +902,11 @@ private fun JobPrice(job: PrintJob, state: AppState, inline: Boolean = false) {
     val spoken = Modifier.clearAndSetSemantics {
         contentDescription = if (job.costUnknown) "Price: $label" else "$amount, $label"
     }
-    if (inline) {
-        FlowRow(spoken, horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            MoneyText(amount)
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    } else {
-        Column(spoken, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            MoneyText(amount)
-            Text(label, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 2)
-        }
+    Column(spoken) {
+        if (!job.costUnknown) Text(amount, style = MaterialTheme.typography.titleMedium)
+        Text(label, style = MaterialTheme.typography.bodySmall)
     }
 }
-
 
 /**
  * The one quiet line of facts under a job's title: the page summary plus the finishing the server

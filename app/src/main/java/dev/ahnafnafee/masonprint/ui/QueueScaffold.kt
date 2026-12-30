@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -198,6 +199,14 @@ internal fun QueueScaffold(
     val selecting = state.chosen.isNotEmpty()
     // The pull indicator answers a pull and nothing else. Reads nobody asked for get the thin bar.
     var pulled by remember { mutableStateOf(false) }
+    var showSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(state.refreshing, pulled) {
+        showSpinner = false
+        if (state.refreshing && !pulled) {
+            delay(350)
+            showSpinner = true
+        }
+    }
     LaunchedEffect(pulled) {
         if (pulled) {
             delay(300) // a refresh that fails at once must still be seen to have happened
@@ -245,7 +254,14 @@ internal fun QueueScaffold(
                             onClick = { session.refresh() },
                             modifier = Modifier.semantics { if (state.refreshing) stateDescription = "Updating" },
                         ) {
-                            Icon(Lucide.RefreshCw, contentDescription = "Refresh queue and balance")
+                            if (showSpinner && state.refreshing && !pulled) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp).semantics { contentDescription = "Refresh queue and balance" },
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(Lucide.RefreshCw, contentDescription = "Refresh queue and balance")
+                            }
                         }
                         Box {
                             IconButton(onClick = { menuOpen = true }) {
@@ -261,7 +277,6 @@ internal fun QueueScaffold(
                     },
                     scrollBehavior = scrollBehavior,
                 )
-                ReadingBar(visible = state.refreshing && !pulled)
             }
         },
         /*
