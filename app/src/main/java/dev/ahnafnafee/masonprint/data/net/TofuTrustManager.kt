@@ -1,8 +1,12 @@
 package dev.ahnafnafee.masonprint.data.net
 
+import java.net.Socket
 import java.security.cert.CertificateException
 import java.security.cert.CertificateEncodingException
 import java.security.cert.X509Certificate
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -24,20 +28,57 @@ import javax.net.ssl.X509TrustManager
 class TofuTrustManager(
     private val delegate: X509TrustManager,
     private val trusts: TlsTrustStore,
-) : X509TrustManager {
+) : X509ExtendedTrustManager() {
+
+    private val extended = delegate as? X509ExtendedTrustManager
 
     @Throws(CertificateException::class)
-    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
         delegate.checkClientTrusted(chain, authType)
+    }
+
+    @Throws(CertificateException::class)
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String, socket: Socket?) {
+        if (extended != null) extended.checkClientTrusted(chain, authType, socket)
+        else delegate.checkClientTrusted(chain, authType)
+    }
+
+    @Throws(CertificateException::class)
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String, engine: SSLEngine?) {
+        if (extended != null) extended.checkClientTrusted(chain, authType, engine)
+        else delegate.checkClientTrusted(chain, authType)
+    }
 
     @Throws(CertificateException::class)
     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+        verify(chain, null) { delegate.checkServerTrusted(chain, authType) }
+    }
+
+    @Throws(CertificateException::class)
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, socket: Socket?) {
+        // The base SSLSocket throws UnsupportedOperationException here, hence runCatching.
+        val peer = (socket as? SSLSocket)?.let { runCatching { it.handshakeSession?.peerHost }.getOrNull() }
+        verify(chain, peer) {
+            if (extended != null) extended.checkServerTrusted(chain, authType, socket)
+            else delegate.checkServerTrusted(chain, authType)
+        }
+    }
+
+    @Throws(CertificateException::class)
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, engine: SSLEngine?) {
+        verify(chain, engine?.peerHost) {
+            if (extended != null) extended.checkServerTrusted(chain, authType, engine)
+            else delegate.checkServerTrusted(chain, authType)
+        }
+    }
+
+    /** [peer] is this handshake's own host; the shared `currentHost` is only a fallback. */
+    private inline fun verify(chain: Array<X509Certificate>, peer: String?, platformCheck: () -> Unit) {
         try {
-            delegate.checkServerTrusted(chain, authType)
-            return
+            platformCheck()
         } catch (e: CertificateException) {
             val leaf = chain.firstOrNull() ?: throw e
-            val host = trusts.currentHost()
+            val host = (peer ?: trusts.currentHost())?.takeIf { it.isNotBlank() }
             val fp = leaf.fingerprint()
             if (host != null && trusts.isTrusted(host, fp)) return
             throw UntrustedCertificateException(

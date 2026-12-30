@@ -23,27 +23,25 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -65,18 +63,23 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.MpLog
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.data.model.PrintJob
+import dev.ahnafnafee.masonprint.data.net.ApiResult
+import dev.ahnafnafee.masonprint.data.net.PharosFailure
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
+import java.io.File
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import kotlin.math.roundToInt
 
 /**
  * Which job the preview screen is about.
@@ -101,25 +104,36 @@ internal object PreviewHandoff {
  * course reader must not decode 200 bitmaps to show the first one.
  */
 @Composable
-internal fun PreviewScreen(state: AppState, session: Session, onBack: () -> Unit) {
+internal fun PreviewScreen(state: AppState, session: Session, onBack: () -> Unit, router: Router? = null) {
     val job: PrintJob? = remember(state.jobs, PreviewHandoff.location) {
         state.jobs.firstOrNull { it.location == PreviewHandoff.location }
     }
 
     var file by remember(job?.location) { mutableStateOf<File?>(null) }
-    var failed by remember(job?.location) { mutableStateOf(false) }
+    var failure by remember(job?.location) { mutableStateOf<PharosFailure?>(null) }
 
     var retry by remember { mutableStateOf(0) }
     LaunchedEffect(job?.location, retry) {
         file = null
-        failed = false
-        if (job != null) {
-            file = session.documentFor(job)
-            failed = file == null
+        failure = null
+        if (job != null) when (val result = session.loadDocument(job)) {
+            is ApiResult.Ok -> file = result.value
+            is ApiResult.Err -> failure = result.failure
         }
     }
 
     Scaffold(
+        bottomBar = {
+            if (router != null && job != null && job.pending) PrintThisBar(
+                selected = job.location in state.selection,
+                onToggle = { session.toggleJob(job.location) },
+                onPrint = {
+                    session.setSelection(setOf(job.location))
+                    router.pop()
+                    router.push(if (state.selectedDevice == null) Route.Release else Route.Confirm)
+                },
+            )
+        },
         topBar = {
             TopAppBar(
                 title = {
@@ -143,13 +157,14 @@ internal fun PreviewScreen(state: AppState, session: Session, onBack: () -> Unit
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Lucide.ArrowLeft, contentDescription = "Back")
                     }
                 },
             )
         },
     ) { bar ->
         val current = file
+        val problem = failure
         when {
             job == null -> Box(Modifier.fillMaxSize().padding(bar), contentAlignment = Alignment.Center) {
                 EmptyState(
@@ -159,17 +174,26 @@ internal fun PreviewScreen(state: AppState, session: Session, onBack: () -> Unit
                 )
             }
 
-            failed -> Column(Modifier.fillMaxSize().padding(bar).padding(MasonScreenPadding),
+            problem != null -> Column(Modifier.fillMaxSize().padding(bar).padding(MasonScreenPadding),
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 EmptyState(
                     title = "Could not open this document",
-                    body = "Check your connection and try downloading the preview again.",
+                    body = problem.shortReason() +
+                        if (job.isProcessing) " The server is still preparing it, so try again in a moment." else "",
+                    modifier = Modifier.announceChanges(),
                 )
-                TextButton(onClick = { retry++ }) { Text("Try again") }
+                OutlinedButton(
+                    onClick = {
+                        session.askAboutCertificate(problem)
+                        retry++
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Try again") }
             }
 
             current == null -> Box(Modifier.fillMaxSize().padding(bar), contentAlignment = Alignment.Center) {
                 Row(
+                    Modifier.announceChanges(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -179,6 +203,22 @@ internal fun PreviewScreen(state: AppState, session: Session, onBack: () -> Unit
             }
 
             else -> PdfPager(file = current, modifier = Modifier.fillMaxSize().padding(bar))
+        }
+    }
+}
+
+/** From looking at a document to printing it, without finding it in the queue again. */
+@Composable
+private fun PrintThisBar(selected: Boolean, onToggle: () -> Unit, onPrint: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 6.dp) {
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(onClick = onToggle, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(if (selected) "Deselect" else "Select")
+            }
+            Button(onClick = onPrint, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Print this") }
         }
     }
 }
@@ -278,11 +318,11 @@ private fun PdfPage(pages: PdfPages, index: Int) {
             Text("Page ${index + 1} of ${pages.pageCount}", style = MaterialTheme.typography.labelMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { zoomTo(zoom.scale / 1.5f) }, enabled = bitmap != null && enlarged) {
-                    Icon(Icons.Filled.Remove, contentDescription = "Zoom out on page ${index + 1}")
+                    Icon(Lucide.Minus, contentDescription = "Zoom out on page ${index + 1}")
                 }
                 Text("${(zoom.scale * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
                 IconButton(onClick = { zoomTo(zoom.scale * 1.5f) }, enabled = bitmap != null && zoom.scale < MaxPreviewZoom) {
-                    Icon(Icons.Filled.Add, contentDescription = "Zoom in on page ${index + 1}")
+                    Icon(Lucide.Plus, contentDescription = "Zoom in on page ${index + 1}")
                 }
                 TextButton(
                     onClick = { zoomTo(1f) },

@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -47,6 +45,7 @@ import dev.ahnafnafee.masonprint.core.AppGraph
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.MpLog
 import dev.ahnafnafee.masonprint.core.Session
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 
 /**
  * What the server said, on one screen, selectable and copyable.
@@ -74,7 +73,7 @@ fun DiagnosticsScreen(
                 title = { Text("Diagnostics") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Lucide.ArrowLeft, contentDescription = "Back")
                     }
                 },
             )
@@ -178,7 +177,13 @@ fun DiagnosticsScreen(
             }
 
             Section("Secrets and certificates") {
-                Bool("Encrypted at rest", graph.secrets.encryptedAtRest, if (graph.secrets.encryptedAtRest) null else "this device's keystore failed; storage is private but plaintext")
+                // Null until the keystore has opened; asking it directly would block this thread.
+                val encrypted by graph.secrets.encryption.collectAsState()
+                when (encrypted) {
+                    null -> Value("Encrypted at rest: checking")
+                    true -> Bool("Encrypted at rest", true)
+                    false -> Bool("Encrypted at rest", false, "This device's keystore failed, so passwords, cookies and receipts are not saved.")
+                }
                 val certs = remember { graph.trusts.all() }
                 if (certs.isEmpty()) {
                     Value("No certificate approvals yet.")
@@ -260,10 +265,16 @@ fun DiagnosticsScreen(
         AlertDialog(
             onDismissRequest = { confirmForget = false },
             title = { Text("Sign out?") },
-            text = { Text("The saved password, session cookies, and cached queue are removed. Approved certificates are kept.") },
+            text = {
+                Text(
+                    signOutEffects(state) + "\n\nThe saved username is forgotten too. Approved certificates are kept.",
+                    Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmForget = false
+                    graph.prefs.lastUserName = null
                     session.signOut()
                     onBack()
                 }) { Text("Sign out") }

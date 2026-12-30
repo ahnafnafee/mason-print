@@ -1,14 +1,13 @@
 package dev.ahnafnafee.masonprint
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color.TRANSPARENT
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -24,23 +23,24 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.ahnafnafee.masonprint.core.AppGraph
 import dev.ahnafnafee.masonprint.core.MpLog
+import dev.ahnafnafee.masonprint.core.Op
 import dev.ahnafnafee.masonprint.core.Session
-import dev.ahnafnafee.masonprint.core.UploadFactory
 import dev.ahnafnafee.masonprint.core.deviceTokenFromQr
 import dev.ahnafnafee.masonprint.core.isPlausibleDeviceToken
+import dev.ahnafnafee.masonprint.core.refusalFor
 import dev.ahnafnafee.masonprint.ui.AppRoot
 import dev.ahnafnafee.masonprint.ui.Route
 import dev.ahnafnafee.masonprint.ui.Router
-import dev.ahnafnafee.masonprint.ui.DiagnosticsScreen
-import dev.ahnafnafee.masonprint.ui.PrintCenterWebView
 import dev.ahnafnafee.masonprint.ui.theme.MasonPrintTheme
 import dev.ahnafnafee.masonprint.ui.theme.ThemeChoice
+import dev.ahnafnafee.masonprint.ui.theme.colorScheme
 import dev.ahnafnafee.masonprint.ui.theme.isDark
 
 /**
@@ -55,11 +55,9 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var graph: AppGraph
     private lateinit var session: Session
+    private lateinit var intake: DocumentIntake
 
-    /** Documents handed to us by another app, waiting for a signed-in session. */
-    private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
     private var pendingCode by mutableStateOf<String?>(null)
-    private var preparingShare by mutableStateOf(false)
 
     /**
      * Android's own document picker, in multiple mode.
@@ -76,14 +74,17 @@ class MainActivity : ComponentActivity() {
      * not take.
      */
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        queueDocuments(uris.orEmpty())
+        intake.receive(uris, fromPicker = true)
     }
+
+    /** The answer changes nothing here: the upload is already running. */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         graph = AppGraph.of(this)
         session = graph.session
-        sharedUris = savedInstanceState?.getStringArrayList("pendingDocuments")?.map(Uri::parse).orEmpty()
+        intake = (application as MasonPrintApp).intake
         pendingCode = savedInstanceState?.getString("pendingPrinterCode")
         // Before the first frame, so the app never paints the wrong theme and corrects itself.
         ThemeChoice.restore(graph.prefs)
@@ -91,7 +92,7 @@ class MainActivity : ComponentActivity() {
         // flash white for the frame before Compose draws. Paint it to match the resolved theme.
         val startupDark = ThemeChoice.mode.isDark(resources.configuration)
         window.setBackgroundDrawable(
-            ColorDrawable(if (startupDark) START_BACKGROUND_DARK else START_BACKGROUND_LIGHT),
+            ColorDrawable(ThemeChoice.palette.colorScheme(startupDark).surface.toArgb()),
         )
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(TRANSPARENT, TRANSPARENT) { ThemeChoice.mode.isDark(it.configuration) },
@@ -107,20 +108,33 @@ class MainActivity : ComponentActivity() {
                 systemBars.isAppearanceLightNavigationBars = !dark
             }
 
-            MasonPrintTheme(darkTheme = dark) {
+            MasonPrintTheme(darkTheme = dark, palette = ThemeChoice.palette, highContrast = ThemeChoice.highContrast) {
                 val state by session.state.collectAsState()
-                val router = remember { Router(Route.Campus) }
-                LaunchedEffect(state.phase, state.busy, state.upload, sharedUris, pendingCode, preparingShare) {
-                    if (state.signedIn && state.busy == null && state.upload == null && !preparingShare) {
-                        if (sharedUris.isNotEmpty()) {
-                            router.reset(Route.Queue)
-                            submit(sharedUris)
-                        } else {
-                            pendingCode?.let { token ->
-                                pendingCode = null
-                                session.resolveDeviceToken(token)
-                            }
-                        }
+                val router = rememberSaveable(saver = Router.Saver) { Router(Route.Campus) }
+
+                val kept by graph.pendingUploads.items.collectAsState()
+                val waiting = kept.filterNot { it.handedOver }.map { it.id }
+                val takesUploads = state.signedIn && refusalFor(Op.Upload, state.ops) == null
+                // A refused hand-over changes none of these keys, so it is not repeated in a loop.
+                LaunchedEffect(takesUploads, state.capabilities?.canUpload, waiting, intake.preparing, intake.submitting) {
+                    if (takesUploads && waiting.isNotEmpty() && !intake.preparing && intake.submit()) {
+                        router.reset(Route.Queue)
+                        askForNotificationsOnce()
+                    }
+                }
+
+                val takesCode = state.signedIn && refusalFor(Op.ResolveCode, state.ops) == null
+                LaunchedEffect(takesCode, pendingCode) {
+                    val token = pendingCode
+                    if (takesCode && token != null) {
+                        pendingCode = null
+                        session.resolveDeviceToken(token)
+                    }
+                }
+                // The printer screen explains this beside its code field; a link can fail on any other.
+                LaunchedEffect(state.codeFailure) {
+                    if (state.codeFailure != null && router.current != Route.Release) {
+                        session.notify("That printer code could not be looked up. Choose the printer from the list.")
                     }
                 }
 
@@ -136,14 +150,22 @@ class MainActivity : ComponentActivity() {
                         state = state,
                         graph = graph,
                         router = router,
-                        preparingDocuments = preparingShare,
+                        preparingDocuments = intake.preparing,
                         onPickDocument = { picker.launch(arrayOf("*/*")) },
                     )
                 }
             }
         }
 
-        if (savedInstanceState == null) handleIntent(intent)
+        // A task reopened from Recents gets its old intent again, which was already dealt with.
+        val replayed = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !replayed) handleIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Android may have refused or ended the service while the app was in the background.
+        if (session.state.value.upload != null) UploadService.start(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -153,7 +175,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putStringArrayList("pendingDocuments", ArrayList(sharedUris.map(Uri::toString)))
         outState.putString("pendingPrinterCode", pendingCode)
         super.onSaveInstanceState(outState)
     }
@@ -164,8 +185,8 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = sharedStreams(intent)
-                if (uris.isEmpty()) return
-                queueDocuments(uris)
+                if (uris.isEmpty()) session.notify("That share did not include a document this app can open.")
+                else intake.receive(uris, fromPicker = false)
             }
 
             Intent.ACTION_VIEW -> {
@@ -178,29 +199,27 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * What another app actually handed over, as documents this app can open again later.
+     * What another app actually handed over, as document addresses.
      *
      * `ACTION_SEND` carries one `Uri` *or* a `ParcelFileDescriptor`, and `ACTION_SEND_MULTIPLE` an
      * array of either; Google Files and Gmail use URIs, some readers use descriptors. Only URIs are
-     * kept, because a descriptor is a one-shot handle that [UploadFactory] cannot re-open after a
-     * rotation, and a batch must survive one. Anything that is not a `Uri` is named in the log
-     * rather than silently dropped, and the read itself is guarded: `getParcelableExtra` with a type
-     * throws on a share that carried a descriptor instead, and a foreign app's oddity is not a
-     * reason to crash the print queue.
+     * kept. Anything that is not a `Uri` is named in the log rather than silently dropped, and the
+     * read itself is guarded: `getParcelableExtra` with a type throws on a share that carried a
+     * descriptor instead, and a foreign app's oddity is not a reason to crash the print queue.
      */
     private fun sharedStreams(intent: Intent): List<Uri> {
         val multiple = intent.action == Intent.ACTION_SEND_MULTIPLE
         val single: Uri? = runCatching {
             if (multiple) {
                 null
-            } else if (android.os.Build.VERSION.SDK_INT >= 33) {
+            } else if (Build.VERSION.SDK_INT >= 33) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {
                 @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             }
         }.getOrNull()
         val many: List<Uri> = runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
+            if (Build.VERSION.SDK_INT >= 33) {
                 intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {
                 @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)
@@ -216,43 +235,19 @@ class MainActivity : ComponentActivity() {
         return uris
     }
 
-    private fun queueDocuments(uris: List<Uri>) {
-        uris.forEach(::persist)
-        sharedUris = (sharedUris + uris).distinct()
-    }
-
-    /** Provider I/O can block; keep the form responsive while files are opened. */
-    private fun submit(uris: List<Uri>) {
-        if (uris.isEmpty() || preparingShare) return
-        preparingShare = true
-        lifecycleScope.launch {
-            try {
-                val sources = withContext(Dispatchers.IO) {
-                    uris.mapNotNull { UploadFactory.fromUri(this@MainActivity, it) }
-                }
-                // A sign-out or another upload may have started while the provider was opening.
-                val current = session.state.value
-                if (!current.signedIn || current.busy != null || current.upload != null) return@launch
-                if (sources.isNotEmpty()) session.uploadAll(sources)
-                sharedUris = sharedUris - uris.toSet()
-                if (sources.size != uris.size) {
-                    session.notify("${uris.size - sources.size} document(s) could not be opened. Share them again from the original app.")
-                }
-            } finally {
-                preparingShare = false
-            }
-        }
-    }
-
-    private fun persist(uri: Uri) {
-        runCatching {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+    /** Asked at the first upload, when progress outside the app has just become useful. */
+    private fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33 || session.state.value.upload == null) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val asked = getPreferences(MODE_PRIVATE)
+        if (asked.getBoolean(KEY_ASKED_NOTIFICATIONS, false)) return
+        asked.edit().putBoolean(KEY_ASKED_NOTIFICATIONS, true).apply()
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     private companion object {
+        const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
+
         /** `MasonDarkScheme.background` and `MasonLightScheme.background`, for the first frame only. */
-        const val START_BACKGROUND_DARK = 0xFF111318.toInt()
-        const val START_BACKGROUND_LIGHT = 0xFFFAF9FD.toInt()
     }
 }

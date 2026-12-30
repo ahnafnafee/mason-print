@@ -2,6 +2,7 @@
 
 package dev.ahnafnafee.masonprint.ui
 
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import kotlinx.coroutines.withTimeoutOrNull
 
 import android.Manifest
@@ -36,12 +37,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.FlashlightOff
-import androidx.compose.material.icons.filled.FlashlightOn
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -139,7 +134,13 @@ internal fun PrinterCodeScanner(
     // re-reads the permission, so without this the viewfinder stays dead after coming back and the
     // student has to leave the tab and return — the dead end the stock app left its users in
     // (docs/FINDINGS.md U5: "camera denied → 'Please enable camera permission' with no way out").
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { permission = cameraPermissionOf(context) }
+    // The answer to the permission dialog arrives before this resume, so a refusal must not be reset
+    // to "unasked": nothing would ask again and the wait would never end.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val now = cameraPermissionOf(context)
+        if (now == Permission.Granted) permission = now
+        else if (permission == Permission.Granted) permission = Permission.Denied
+    }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -322,7 +323,7 @@ internal fun PrinterCodeScanner(
                         modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
                     ) {
                         Icon(
-                            imageVector = if (torchOn) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
+                            imageVector = if (torchOn) Lucide.Flashlight else Lucide.FlashlightOff,
                             contentDescription = if (torchOn) "Turn the light off" else "Turn the light on",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -404,7 +405,7 @@ private fun ScannerDenied(onRetry: () -> Unit, onSettings: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Filled.Block, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.error)
+        Icon(Lucide.Ban, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.error)
         Spacer(Modifier.height(6.dp))
         Text("The camera is off", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -422,7 +423,7 @@ private fun ScannerDenied(onRetry: () -> Unit, onSettings: () -> Unit) {
         ) {
             FilledTonalButton(onClick = onRetry) { Text("Allow the camera") }
             TextButton(onClick = onSettings) {
-                Icon(Icons.Filled.Settings, null, Modifier.size(18.dp))
+                Icon(Lucide.Settings, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("App settings")
             }
@@ -469,7 +470,7 @@ private fun BoxScope.ViewfinderHint(message: String) {
             message,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp).announceChanges(),
         )
     }
 }
@@ -487,12 +488,12 @@ private fun BoxScope.ScannedStrip(onScanAgain: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
-                Icons.Filled.QrCodeScanner,
+                Lucide.ScanQrCode,
                 null,
                 Modifier.size(16.dp),
                 tint = MaterialTheme.colorScheme.primary,
             )
-            Text("Code read.", style = MaterialTheme.typography.labelMedium)
+            Text("Code read.", modifier = Modifier.announceChanges(), style = MaterialTheme.typography.labelMedium)
             TextButton(onClick = onScanAgain) { Text("Scan again") }
         }
     }

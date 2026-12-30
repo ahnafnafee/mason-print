@@ -4,8 +4,8 @@ package dev.ahnafnafee.masonprint.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,14 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -39,11 +31,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.data.model.Transaction
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.LocalMasonType
 import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
 import java.time.ZoneId
@@ -83,7 +78,7 @@ fun AddFundsScreen(
                 title = { Text("How to add funds") },
                 navigationIcon = {
                     IconButton(onClick = { router.pop() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Lucide.ArrowLeft, contentDescription = "Back")
                     }
                 },
             )
@@ -105,7 +100,7 @@ fun AddFundsScreen(
                 NoteCard(
                     title = "Below zero",
                     body = "Your print balance is negative. You can add funds through your campus. The server decides whether your selected funding source can cover a release.",
-                    icon = Icons.Filled.Error,
+                    icon = Lucide.CircleAlert,
                     tone = MasonTone.Error,
                 )
             }
@@ -133,7 +128,7 @@ fun AddFundsScreen(
             NoteCard(
                 title = "Payments through your campus",
                 body = "Enter payment details only on the campus payment page. Return here and refresh to check your balance.",
-                icon = Icons.Filled.Lock,
+                icon = Lucide.Lock,
                 tone = MasonTone.Neutral,
             )
 
@@ -162,11 +157,17 @@ private fun BalanceCard(state: AppState) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        RowAvatar(Icons.Filled.Savings, size = 56, tone = MasonTone.Neutral)
+        RowAvatar(Lucide.PiggyBank, size = 56, tone = MasonTone.Neutral)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Print balance", style = MaterialTheme.typography.labelMedium)
+            Text(
+                if (state.balanceStale) "Last known print balance" else "Print balance",
+                style = MaterialTheme.typography.labelMedium,
+            )
             Text(
                 state.balanceText ?: "—",
+                modifier = if (state.balanceText == null) {
+                    Modifier.semantics { contentDescription = "Balance not available" }
+                } else Modifier,
                 style = LocalMasonType.current.money,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -187,7 +188,7 @@ private fun BalanceCard(state: AppState) {
         ) {
             purses.take(3).forEach { purse ->
                 FactChip(
-                    icon = Icons.Filled.AccountBalanceWallet,
+                    icon = Lucide.Wallet,
                     label = "${purse.name} ${caps?.formats?.money(purse.amount) ?: purse.amount?.toString().orEmpty()}",
                     tone = MasonTone.Money,
                 )
@@ -212,7 +213,7 @@ private fun DenyingServerCopy(
     NoteCard(
         title = "What actually raises your balance",
         body = "Open Mason Money and follow the campus instructions for adding or transferring funds to printing.",
-        icon = Icons.Filled.AccountBalanceWallet,
+        icon = Lucide.Wallet,
         tone = MasonTone.Money,
         action = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -221,7 +222,7 @@ private fun DenyingServerCopy(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                     shape = MasonPillShape,
                 ) {
-                    Icon(Icons.Filled.Language, null, modifier = Modifier.size(18.dp))
+                    Icon(Lucide.Globe, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text("Open Mason Money")
                 }
@@ -279,10 +280,11 @@ private fun MoneyInSection(state: AppState, onRefresh: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SectionLabel("Money in", Modifier.weight(1f))
-        TextButton(onClick = onRefresh) {
-            Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
+        val reading = state.loadingTransactions || state.refreshing
+        TextButton(onClick = onRefresh, enabled = !reading) {
+            Icon(Lucide.RefreshCw, null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.size(6.dp))
-            Text("Refresh")
+            Text(if (reading) "Refreshing…" else "Refresh")
         }
     }
     val credits = remember(state.transactions) { state.transactions.filter { it.isCredit } }
@@ -300,7 +302,7 @@ private fun MoneyInSection(state: AppState, onRefresh: () -> Unit) {
         credits.isEmpty() && !state.loadingTransactions -> EmptyState(
             title = "No recent credits",
             body = "No credits appear in the latest transactions loaded here. Refresh after adding funds to check for a new entry.",
-            icon = Icons.Filled.Savings,
+            icon = Lucide.PiggyBank,
         )
 
         else -> {
@@ -337,7 +339,7 @@ private fun TransactionRow(state: AppState, txn: Transaction) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        RowAvatar(Icons.Filled.AccountBalanceWallet, tone = MasonTone.Money, size = 40)
+        RowAvatar(Lucide.Wallet, tone = MasonTone.Money, size = 40)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             if (detail.isNotBlank()) {

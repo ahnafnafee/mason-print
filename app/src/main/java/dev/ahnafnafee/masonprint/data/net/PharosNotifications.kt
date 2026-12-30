@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -18,7 +19,8 @@ internal class PharosNotifications(http: OkHttpClient) {
     // Connection tokens are query parameters. Never pass this transport through the HTTP logger.
     private val transport = http.newBuilder().apply {
         interceptors().clear(); networkInterceptors().clear()
-    }.followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+    }.dispatcher(Dispatcher()) // A parked long-poll must not take one of the API's per-host slots.
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(130, TimeUnit.SECONDS).readTimeout(125, TimeUnit.SECONDS).build()
 
     suspend fun watch(target: PharosTarget, authHeader: () -> String?, onChanged: suspend () -> Unit) {

@@ -3,6 +3,7 @@ package dev.ahnafnafee.masonprint.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,20 +14,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,14 +34,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.LocalMasonType
 import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
+import kotlinx.coroutines.delay
 
 /**
  * The shared vocabulary of the fourteen screens: the small components the design spec names but
@@ -112,13 +118,13 @@ internal fun StatusChip(
 
 /** The four job states, in the vocabulary the print system itself uses. */
 object MasonJobStatus {
-    val ReceivedIcon: ImageVector get() = Icons.Filled.Inbox
+    val ReceivedIcon: ImageVector get() = Lucide.Inbox
     const val Received = "Received"
-    val HeldIcon: ImageVector get() = Icons.Filled.Schedule
+    val HeldIcon: ImageVector get() = Lucide.Clock
     const val Held = "Held"
-    val ReleasedIcon: ImageVector get() = Icons.Filled.CheckCircle
+    val ReleasedIcon: ImageVector get() = Lucide.CircleCheck
     const val Released = "Released"
-    val ProblemIcon: ImageVector get() = Icons.Filled.Error
+    val ProblemIcon: ImageVector get() = Lucide.CircleAlert
     const val Problem = "Problem"
 }
 
@@ -217,6 +223,9 @@ internal fun MonoBlock(text: String, modifier: Modifier = Modifier) {
 /**
  * A card that explains something: an offline banner, a capability the server refused, a warning.
  * Radius `large` (16) — smaller than a job card, because it is not a thing you act on.
+ *
+ * [announce] has TalkBack read the title when the card appears. Only the title, so that an age
+ * ticking in the body is not read out every minute.
  */
 @Composable
 internal fun NoteCard(
@@ -225,6 +234,7 @@ internal fun NoteCard(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     tone: MasonTone = MasonTone.Neutral,
+    announce: Boolean = false,
     action: @Composable (() -> Unit)? = null,
 ) {
     val (bg, fg) = MasonToneSurfaces(tone)
@@ -238,7 +248,12 @@ internal fun NoteCard(
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (icon != null) Icon(icon, null, modifier = Modifier.padding(top = 2.dp).size(24.dp), tint = fg)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, color = fg)
+                    Text(
+                        title,
+                        modifier = if (announce) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = fg,
+                    )
                     Text(body, style = MaterialTheme.typography.bodyMedium, color = fg)
                 }
             }
@@ -362,15 +377,20 @@ internal fun humanDuration(millis: Long): String {
 internal fun InfoTip(term: String, meaning: String, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        IconButton(onClick = { open = true }, modifier = Modifier.size(28.dp)) {
+        IconButton(onClick = { open = true }) {
             Icon(
-                Icons.Outlined.Info,
+                Lucide.Info,
                 contentDescription = "What “$term” means",
                 modifier = Modifier.size(17.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            shape = MaterialTheme.shapes.large,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
             Column(
                 Modifier.widthIn(max = 260.dp).padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -383,6 +403,35 @@ internal fun InfoTip(term: String, meaning: String, modifier: Modifier = Modifie
                 )
             }
         }
+    }
+}
+
+/**
+ * The wall clock, ticking, for "N ago" text. Read it in the composable that draws the age, so a tick
+ * redraws one line. It restarts with the screen because a delay does not count time spent asleep.
+ */
+@Composable
+internal fun rememberNow(periodMs: Long = 30_000L): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, periodMs) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(periodMs)
+            }
+        }
+    }
+    return now
+}
+
+/** A background read, drawn over the lower edge of a top bar so that nothing below it moves. */
+@Composable
+internal fun BoxScope.ReadingBar(visible: Boolean) {
+    if (visible) {
+        LinearProgressIndicator(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).clearAndSetSemantics {},
+        )
     }
 }
 

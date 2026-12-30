@@ -23,29 +23,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.BusinessCenter
-import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material.icons.filled.Work
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -53,6 +38,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,16 +51,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,8 +74,11 @@ import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.data.model.FinishingOptions
 import dev.ahnafnafee.masonprint.data.model.PrintJob
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.SelectionBarCorner
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /**
  * One decision on the selection bar: what it is, what it is set to now, and a tap to change it.
@@ -127,7 +122,7 @@ private fun SettingRow(
                 modifier = Modifier.weight(1f),
             )
             Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
+                Lucide.ArrowRight,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -199,10 +194,26 @@ internal fun QueueScaffold(
     val reduced = rememberReducedMotion()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var loggingOff by rememberSaveable { mutableStateOf(false) }
 
     val selecting = state.chosen.isNotEmpty()
-    // Uploads have their own progress in the list, so they do not also need a refresh spinner.
-    val refreshing = state.busy != null && state.upload == null && !preparingDocuments
+    // The pull indicator answers a pull and nothing else. Reads nobody asked for get the thin bar.
+    var pulled by remember { mutableStateOf(false) }
+    var showSpinner by remember { mutableStateOf(false) }
+    LaunchedEffect(state.refreshing, pulled) {
+        showSpinner = false
+        if (state.refreshing && !pulled) {
+            delay(350)
+            showSpinner = true
+        }
+    }
+    LaunchedEffect(pulled) {
+        if (pulled) {
+            delay(300) // a refresh that fails at once must still be seen to have happened
+            session.state.first { !it.refreshing }
+            pulled = false
+        }
+    }
 
     Scaffold(
         /*
@@ -212,49 +223,61 @@ internal fun QueueScaffold(
          */
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Print queue", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            buildString {
-                                append(state.host)
-                                state.apiVersion?.let { append("  ·  API ").append(it) }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                actions = {
-                    // The vocabulary here is the vendor's ("release", "held", "at release"), and it
-                    // is shared with the service desk, so it cannot be renamed — but it can be
-                    // explained one tap away rather than left to be guessed at.
-                    IconButton(onClick = { router.push(Route.Help) }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.HelpOutline,
-                            contentDescription = "How this works",
-                        )
-                    }
-                    IconButton(onClick = { session.refresh() }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh queue and balance")
-                    }
-                    Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+            Box {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Print queue", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                buildString {
+                                    append(state.host)
+                                    state.apiVersion?.let { append("  ·  API ").append(it) }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        QueueOverflow(
-                            expanded = menuOpen,
-                            onDismiss = { menuOpen = false },
-                            session = session,
-                            router = router,
-                        )
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-            )
+                    },
+                    actions = {
+                        // The vocabulary here is the vendor's ("release", "held", "at release"), and it
+                        // is shared with the service desk, so it cannot be renamed — but it can be
+                        // explained one tap away rather than left to be guessed at.
+                        IconButton(onClick = { router.push(Route.Help) }) {
+                            Icon(
+                                Lucide.CircleHelp,
+                                contentDescription = "How this works",
+                            )
+                        }
+                        IconButton(
+                            onClick = { session.refresh() },
+                            modifier = Modifier.semantics { if (state.refreshing) stateDescription = "Updating" },
+                        ) {
+                            if (showSpinner && state.refreshing && !pulled) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp).semantics { contentDescription = "Refresh queue and balance" },
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(Lucide.RefreshCw, contentDescription = "Refresh queue and balance")
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Lucide.EllipsisVertical, contentDescription = "More options")
+                            }
+                            QueueOverflow(
+                                expanded = menuOpen,
+                                onDismiss = { menuOpen = false },
+                                onLogOff = { loggingOff = true },
+                                router = router,
+                            )
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
         /*
          * Upload as the extended FAB (§2.0.3), anchored in the same corner whether the bar below is
@@ -279,7 +302,7 @@ internal fun QueueScaffold(
                     modifier = Modifier.semantics { contentDescription = "Upload documents" },
                     containerColor = currentMasonColors.barAction,
                     contentColor = currentMasonColors.onBarAction,
-                    icon = { Icon(Icons.Filled.UploadFile, null) },
+                    icon = { Icon(Lucide.FileUp, null) },
                     text = { Text("Upload") },
                 )
             }
@@ -344,54 +367,70 @@ internal fun QueueScaffold(
         },
     ) { padding ->
         PullToRefreshBox(
-            isRefreshing = refreshing,
-            onRefresh = { session.refresh() },
+            isRefreshing = pulled,
+            onRefresh = { pulled = session.refresh() },
             // fillMaxSize, not fillMaxWidth: the gesture has to cover the whole body or the empty state
-            // — a short screen — cannot be pulled at all.
-            modifier = Modifier.fillMaxSize(),
+            // — a short screen — cannot be pulled at all. Padded here so the indicator drops from the
+            // top bar's edge instead of behind it.
+            modifier = Modifier.fillMaxSize().padding(padding),
         ) {
-            content(padding)
+            content(PaddingValues(0.dp))
         }
+    }
+
+    if (loggingOff) {
+        AlertDialog(
+            onDismissRequest = { loggingOff = false },
+            title = { Text("Sign out?") },
+            text = { Text(signOutEffects(state), Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = {
+                TextButton(onClick = {
+                    loggingOff = false
+                    // `signOut()` actually calls the server's `/logout`. The stock client never did, which
+                    // left the abandoned cookie valid (docs/FINDINGS.md §10 S4).
+                    session.signOut()
+                }) { Text("Sign out") }
+            },
+            dismissButton = { TextButton(onClick = { loggingOff = false }) { Text("Stay signed in") } },
+        )
     }
 }
 
-/** The overflow, in the order the prototype lists it (`P:1430–1439`), with nothing added to it. */
 @Composable
 private fun QueueOverflow(
     expanded: Boolean,
     onDismiss: () -> Unit,
-    session: Session,
+    onLogOff: () -> Unit,
     router: Router,
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
         DropdownMenuItem(
-            text = { Text("Released jobs") },
+            text = { Text("Released jobs and charges") },
+            leadingIcon = { Icon(Lucide.History, null) },
             onClick = { onDismiss(); router.push(Route.ReleasedJobs) },
         )
         DropdownMenuItem(
             text = { Text("Browse printers") },
-            leadingIcon = { Icon(Icons.Filled.Print, null) },
+            leadingIcon = { Icon(Lucide.Printer, null) },
             onClick = { onDismiss(); router.push(Route.Release) },
         )
         DropdownMenuItem(
-            text = { Text("Refresh") },
-            leadingIcon = { Icon(Icons.Filled.Refresh, null) },
-            onClick = {
-                onDismiss()
-                session.refresh()
-            },
-        )
-        DropdownMenuItem(
             text = { Text("Account") },
-            leadingIcon = { Icon(Icons.Filled.AccountCircle, null) },
+            leadingIcon = { Icon(Lucide.CircleUserRound, null) },
             onClick = {
                 onDismiss()
                 router.push(Route.Account)
             },
         )
+        HorizontalDivider()
         DropdownMenuItem(
             text = { Text("Diagnostics") },
-            leadingIcon = { Icon(Icons.Filled.BugReport, null) },
+            leadingIcon = { Icon(Lucide.Bug, null) },
             onClick = {
                 onDismiss()
                 // A push, not a dialog: Diagnostics has to survive Back.
@@ -399,8 +438,8 @@ private fun QueueOverflow(
             },
         )
         DropdownMenuItem(
-            text = { Text("Print Center (web)") },
-            leadingIcon = { Icon(Icons.Filled.Language, null) },
+            text = { Text("Print Center website") },
+            leadingIcon = { Icon(Lucide.Globe, null) },
             onClick = {
                 onDismiss()
                 // Also a push rather than an External Intent: this is the one place a CAS/MFA redirect
@@ -408,14 +447,13 @@ private fun QueueOverflow(
                 router.push(Route.PrintCenter)
             },
         )
+        HorizontalDivider()
         DropdownMenuItem(
-            text = { Text("Log off") },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
+            text = { Text("Sign out") },
+            leadingIcon = { Icon(Lucide.LogOut, null) },
             onClick = {
                 onDismiss()
-                // `signOut()` actually calls the server's `/logout`. The stock client never did, which
-                // left the abandoned cookie valid (docs/FINDINGS.md §10 S4).
-                session.signOut()
+                onLogOff()
             },
         )
     }
@@ -455,6 +493,7 @@ private fun QueueSelectionBar(
         val arrears = balance != null && balance < 0.0
         // A negative balance is a warning. The server's cost/release response decides eligibility.
         val showBalanceWarning = arrears && !onDepartment
+        val blocked = writeBlockReason(state.ops)
         var moreActionsOpen by rememberSaveable { mutableStateOf(false) }
 
         Surface(
@@ -467,11 +506,12 @@ private fun QueueSelectionBar(
             Column(Modifier.padding(start = 8.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = selection.onClear) {
-                        Icon(Icons.Filled.Close, contentDescription = "Clear selection")
+                        Icon(Lucide.X, contentDescription = "Clear selection")
                     }
                     Column(Modifier.weight(1f)) {
                         Text(
                             "$count ${if (count == 1) "job" else "jobs"} selected",
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
@@ -487,18 +527,28 @@ private fun QueueSelectionBar(
                     }
                     Box {
                         IconButton(onClick = { moreActionsOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "More actions")
+                            Icon(Lucide.EllipsisVertical, contentDescription = "More actions")
                         }
-                        DropdownMenu(expanded = moreActionsOpen, onDismissRequest = { moreActionsOpen = false }) {
+                        DropdownMenu(
+                            expanded = moreActionsOpen,
+                            onDismissRequest = { moreActionsOpen = false },
+                            shape = MaterialTheme.shapes.large,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
                             DropdownMenuItem(
                                 text = { Text("Estimate cost") },
-                                leadingIcon = { Icon(Icons.Filled.Calculate, null) },
+                                leadingIcon = { Icon(Lucide.Calculator, null) },
                                 onClick = { moreActionsOpen = false; selection.onEstimate() },
                             )
                             DropdownMenuItem(
-                                text = { Text(if (chosen.size == 1) "Cancel print job" else "Cancel print jobs") },
-                                enabled = state.busy == null && state.upload == null,
-                                leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                text = {
+                                    Column {
+                                        Text(if (chosen.size == 1) "Cancel print job" else "Cancel print jobs")
+                                        blocked?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                    }
+                                },
+                                enabled = blocked == null,
+                                leadingIcon = { Icon(Lucide.Trash2, null) },
                                 onClick = { moreActionsOpen = false; selection.onCancelJobs() },
                             )
                         }
@@ -512,7 +562,7 @@ private fun QueueSelectionBar(
                         listOfNotNull(name, stationRoom(station)).joinToString(" · ")
                     } ?: device.label
                     SettingRow(
-                        icon = Icons.Filled.Print,
+                        icon = Lucide.Printer,
                         label = "Change printer",
                         value = destination,
                         onClick = selection.onPrinter,
@@ -520,13 +570,13 @@ private fun QueueSelectionBar(
                     )
                 }
                 SettingRow(
-                    icon = if (onDepartment) Icons.Filled.BusinessCenter else Icons.Filled.Work,
+                    icon = if (onDepartment) Lucide.BriefcaseBusiness else Lucide.BriefcaseBusiness,
                     label = "Pay with",
                     value = if (onDepartment) state.costCenter.orEmpty() else "My own balance",
                     onClick = selection.onChargeTo,
                 )
                 SettingRow(
-                    icon = Icons.Filled.Tune,
+                    icon = Lucide.SlidersHorizontal,
                     label = "Print options",
                     value = finishingSummary(chosen),
                     onClick = selection.onPrintOptions,
@@ -541,7 +591,7 @@ private fun QueueSelectionBar(
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                     TextButton(onClick = selection.onAddFunds) {
-                        ButtonGlyph(Icons.Filled.Savings)
+                        ButtonGlyph(Lucide.PiggyBank)
                         Text("Add funds")
                     }
                 }
@@ -557,10 +607,26 @@ private fun QueueSelectionBar(
                 }
 
                 Spacer(Modifier.height(8.dp))
+                // Choosing a printer changes nothing on the server, so only the review waits for a write.
+                val unavailable = when {
+                    chosen.any { !it.pending } -> "A selected document is no longer waiting. Clear the selection and choose again."
+                    state.selectedDevice != null -> blocked
+                    else -> null
+                }
+                unavailable?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                    )
+                }
                 Button(
                     onClick = selection.onRelease,
-                    enabled = state.busy == null && state.upload == null && chosen.isNotEmpty() && chosen.all { it.pending },
-                    modifier = Modifier.fillMaxWidth(),
+                    enabled = unavailable == null,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                        if (unavailable != null) stateDescription = unavailable
+                    },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = currentMasonColors.barPill,
                         contentColor = currentMasonColors.onBarPill,

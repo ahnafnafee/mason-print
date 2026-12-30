@@ -2,8 +2,14 @@ package dev.ahnafnafee.masonprint.data.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.ahnafnafee.masonprint.data.model.Device
+import dev.ahnafnafee.masonprint.data.model.PharosJson
 import dev.ahnafnafee.masonprint.data.net.TrustedCertificate
 import dev.ahnafnafee.masonprint.data.net.TlsTrustStore
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
 
 /**
  * Everything that is *not* a secret, in plain `SharedPreferences`.
@@ -14,7 +20,7 @@ import dev.ahnafnafee.masonprint.data.net.TlsTrustStore
  * fingerprints), so the synchronous read costs nothing. Secrets stay in
  * [dev.ahnafnafee.masonprint.data.store.SecureStore].
  */
-class AppPrefs(context: Context) {
+class AppPrefs(context: Context, private val io: CoroutineDispatcher = Dispatchers.IO) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -155,6 +161,14 @@ class AppPrefs(context: Context) {
         get() = prefs.getString(KEY_THEME, null)
         set(value) = prefs.edit().putString(KEY_THEME, value).apply()
 
+    var themePalette: String?
+        get() = prefs.getString(KEY_THEME_PALETTE, null)
+        set(value) = prefs.edit().putString(KEY_THEME_PALETTE, value).apply()
+
+    var highContrast: Boolean
+        get() = prefs.getBoolean(KEY_HIGH_CONTRAST, false)
+        set(value) = prefs.edit().putBoolean(KEY_HIGH_CONTRAST, value).apply()
+
     /** Diagnostics is opt-in: a log buffer that keeps response bodies can hold document titles. */
     var diagnosticsEnabled: Boolean
         get() = prefs.getBoolean(KEY_DIAGNOSTICS, false)
@@ -168,6 +182,29 @@ class AppPrefs(context: Context) {
     var cachedDevicesJson: String?
         get() = prefs.getString(KEY_DEVICES, null)
         set(value) = prefs.edit().putString(KEY_DEVICES, value).apply()
+
+    /** When the cached printer list was last read in full from the server, epoch ms; 0 means unknown. */
+    var cachedDevicesAt: Long
+        get() = prefs.getLong(KEY_DEVICES_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_DEVICES_AT, value).apply()
+
+    /** The cached printers, decoded off the caller's thread; empty if absent or undecodable. */
+    suspend fun loadCachedDevices(): List<Device> = withContext(io) {
+        cachedDevicesJson?.let {
+            runCatching { PharosJson.decodeFromString(ListSerializer(Device.serializer()), it) }.getOrNull()
+        }.orEmpty()
+    }
+
+    /** Store a live list. [savedAt] 0 marks one that stopped partway, so the next visit reads it again. */
+    suspend fun saveCachedDevices(devices: List<Device>, savedAt: Long): Unit = withContext(io) {
+        val json = runCatching {
+            PharosJson.encodeToString(ListSerializer(Device.serializer()), devices)
+        }.getOrNull()
+        prefs.edit()
+            .putString(KEY_DEVICES, json)
+            .putLong(KEY_DEVICES_AT, if (json == null) 0L else savedAt)
+            .apply()
+    }
 
     // -- TLS approvals -------------------------------------------------------------
 
@@ -210,9 +247,12 @@ class AppPrefs(context: Context) {
         const val KEY_COST_CENTER = "cost_center::"
         const val KEY_LAST_ACCOUNT = "last_account"
         const val KEY_THEME = "theme_mode"
+        const val KEY_THEME_PALETTE = "theme_palette"
+        const val KEY_HIGH_CONTRAST = "high_contrast"
         const val KEY_DIAGNOSTICS = "diagnostics"
         const val KEY_TRUSTS = "trusted_certs"
         const val KEY_DEVICES = "cached_devices"
+        const val KEY_DEVICES_AT = "cached_devices_at"
 
         /** Prefixes, not keys: the account id is appended. */
         const val KEY_FAVOURITE_DEVICES = "fav_devices::"

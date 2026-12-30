@@ -98,6 +98,37 @@ class FailureTextTest {
     }
 
     @Test
+    fun `a timeout after sending never claims the document was refused`() {
+        val detail = PharosFailure.Timeout(writePhase = false).detailLine()!!
+        assertTrue(detail, detail.contains("check the queue"))
+        assertFalse(detail, detail.contains("not accepted"))
+    }
+
+    @Test
+    fun `upload details never blame the address and say when the document may have arrived`() {
+        assertFalse(uploadDetailLine(PharosFailure.Offline)!!.contains("spelling"))
+        assertTrue(uploadDetailLine(PharosFailure.Timeout(writePhase = false))!!.contains("may already be in the queue"))
+        assertFalse(uploadDetailLine(PharosFailure.Timeout(writePhase = true))!!.contains("may already"))
+        assertTrue(uploadDetailLine(PharosFailure.Offline, ambiguous = true)!!.contains("may already be in the queue"))
+    }
+
+    @Test
+    fun `a broken secure connection is not described as an unrecognised certificate`() {
+        val f = PharosFailure.TlsFailed("A secure connection to the server could not be set up", "handshake_failure")
+        assertEquals("A secure connection to the server could not be set up", f.headline())
+        assertEquals("handshake_failure", f.detailLine())
+    }
+
+    @Test
+    fun `an unreadable document is blamed on the phone and a cancel says what may have arrived`() {
+        val unreadable = PharosFailure.SourceUnreadable("essay.pdf", "java.lang.SecurityException: revoked")
+        assertTrue(unreadable.headline().contains("essay.pdf"))
+        assertTrue(unreadable.detailLine()!!.contains("Share it again"))
+        assertNull(PharosFailure.Cancelled(afterSend = false).detailLine())
+        assertTrue(PharosFailure.Cancelled(afterSend = true).detailLine()!!.contains("may still appear"))
+    }
+
+    @Test
     fun `the headline never contains raw JSON`() {
         val raw = """{"Error":{"Message":"boom"},"StackTrace":"at Pharos.Whatever()"}}"""
         listOf<PharosFailure>(

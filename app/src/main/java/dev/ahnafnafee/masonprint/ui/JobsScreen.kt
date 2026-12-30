@@ -21,7 +21,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -36,45 +36,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.BusinessCenter
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Tonality
-import androidx.compose.material.icons.filled.FlipToFront
-import androidx.compose.material.icons.filled.ViewModule
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.PrintDisabled
-import androidx.compose.material.icons.filled.Savings
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Work
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -98,32 +68,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.CostPreview
+import dev.ahnafnafee.masonprint.core.Op
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.core.stillAwaitsCosting
 import dev.ahnafnafee.masonprint.data.model.CostCenter
 import dev.ahnafnafee.masonprint.data.model.Device
 import dev.ahnafnafee.masonprint.data.model.PrintJob
-import dev.ahnafnafee.masonprint.ui.theme.MasonType
+import dev.ahnafnafee.masonprint.data.net.PharosFailure
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.MasonPillShape
+import dev.ahnafnafee.masonprint.ui.theme.MasonType
 import dev.ahnafnafee.masonprint.ui.theme.SelectedCardCorner
+import dev.ahnafnafee.masonprint.ui.theme.ThemeChoice
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.Job
 
 /**
  * The queue.
@@ -158,11 +133,12 @@ fun JobsScreen(
     snackbar: SnackbarHostState,
     onPickDocument: () -> Unit,
     preparingDocuments: Boolean = false,
+    waitingDocuments: Int = 0,
 ) {
     var showReleased by rememberSaveable { mutableStateOf(false) }
-    var fundingOpen by rememberSaveable { mutableStateOf(false) }
     var printOptionLocations by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var jobsToCancel by remember { mutableStateOf<List<PrintJob>>(emptyList()) }
+    var cancelLocations by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var estimateJob by remember { mutableStateOf<Job?>(null) }
     // Not `rememberSaveable`: a cost preview is an answer to a question that was asked a second ago,
     // and after a rotation the honest thing is to ask again rather than quote a stale total.
     var costPreview by remember { mutableStateOf<CostPreview?>(null) }
@@ -182,7 +158,21 @@ fun JobsScreen(
      *
      * Selection is deliberately *not* cleared here: the release flow reads `state.chosen`.
      */
-    val estimate: () -> Unit = { session.previewCost(chosen) { preview -> costPreview = preview } }
+    val estimate: () -> Unit = {
+        estimateJob?.cancel()
+        costPreview = null
+        // Already finished if the answer came back before this line.
+        estimateJob = session.previewCost(chosen) { preview ->
+            costPreview = preview
+            estimateJob = null
+        }?.takeIf { it.isActive }
+    }
+    val closeEstimate: () -> Unit = {
+        estimateJob?.cancel()
+        estimateJob = null
+        costPreview = null
+    }
+    val blocked = writeBlockReason(state.ops)
     val release: () -> Unit = {
         if (state.selectedDevice == null) router.push(Route.Release) else router.reviewSelectedPrinter()
     }
@@ -207,10 +197,10 @@ fun JobsScreen(
              * this button there deletes the worse of the two rather than teaching it to search.
              */
             onPrinter = { router.push(Route.Release) },
-            onChargeTo = { fundingOpen = true },
+            onChargeTo = { router.push(Route.CostCenters) },
             onPrintOptions = { printOptionLocations = ArrayList(chosen.filter { it.pending }.map { it.location }) },
             onEstimate = estimate,
-            onCancelJobs = { jobsToCancel = chosen.filter { it.pending } },
+            onCancelJobs = { cancelLocations = ArrayList(chosen.filter { it.pending }.map { it.location }) },
             onRelease = release,
             onAddFunds = { router.push(Route.AddFunds) },
         ),
@@ -219,7 +209,7 @@ fun JobsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(contentPadding),
-            contentPadding = MasonScreenPadding,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "head") {
@@ -230,45 +220,34 @@ fun JobsScreen(
                      * *above* the list because both of them change how a release from it should be
                      * read.
                      */
-                    if (state.upload == null && !preparingDocuments) {
-                        state.busy?.let { BusyStrip(it) }
-                    }
+                    // Changes only: reads have the bar under the title, and an upload has its own card.
+                    state.ops.entries.firstOrNull { it.key.blocking && it.key != Op.Upload }
+                        ?.let { BusyStrip(it.value.label) }
                     UploadQueueStatus(
                         state = state,
+                        fraction = session.uploadFraction,
+                        bytesSent = session.uploadBytes,
                         preparing = preparingDocuments,
+                        waitingCount = waitingDocuments,
                         onDismiss = session::dismissUploadIssue,
+                        onCancel = session::cancelUpload,
+                        onRetry = session::retryUpload,
+                        onCheckQueue = session::checkUnconfirmedUploads,
                     )
 
-                    if (state.stale) {
-                        /*
-                         * Stale is not an error screen (§5.6). The list on screen is real and cached,
-                         * so it stays; what changed is the trust level of the balance. A full-screen
-                         * error here would hide the queue a student needs in order to walk to a
-                         * printer that is already in the building.
-                         */
-                        NoteCard(
-                            title = "No connection to ${state.host}",
-                            body = "This is the queue Mason Print cached " +
-                                "${humanDuration(System.currentTimeMillis() - state.loadedAt)} ago. " +
-                                "Jobs may already have expired, and nothing can be released until you " +
-                                "are back on campus Wi-Fi.",
-                            icon = Icons.Filled.CloudOff,
-                            tone = MasonTone.Warn,
-                            action = {
-                                TextButton(onClick = { session.refresh() }) {
-                                    ButtonGlyph(Icons.Filled.CloudOff)
-                                    Text("Retry")
-                                }
-                            },
-                        )
-                    } else {
-                        FailureSummary(state.failure)
-                    }
+                    // A certificate question has its own screen.
+                    state.failure?.takeUnless { it is PharosFailure.TlsNotTrusted }
+                        ?.let { ActionFailureCard(it, onDismiss = session::dismissFailure) }
+                    QueueReadCard(
+                        state = state,
+                        onRetry = { session.refresh() },
+                        onLoadMore = { session.loadMoreJobs() },
+                    )
 
                     FundingStrip(
                         state = state,
                         reduced = reduced,
-                        onChooseFunding = { fundingOpen = true },
+                        onChooseFunding = { router.push(Route.CostCenters) },
                         onAddFunds = { router.push(Route.AddFunds) },
                     )
 
@@ -281,10 +260,10 @@ fun JobsScreen(
                     visible = visible,
                     showReleased = showReleased,
                     onToggleShowReleased = { showReleased = it },
-                    onSelectAll = { session.toggleSelectAll(showReleased) },
+                    // Waiting jobs only: one released job in the selection would block the release.
+                    onSelectAll = { session.toggleSelectAll(showReleased = false) },
                     onClear = { session.clearSelection() },
                 )
-                TextButton(onClick = { router.push(Route.ReleasedJobs) }) { Text("Released jobs and charges") }
             }
 
             items(visible, key = { it.location }) { job ->
@@ -293,10 +272,7 @@ fun JobsScreen(
                     state = state,
                     checked = job.location in state.selection,
                     reduced = reduced,
-                    onToggle = { on ->
-                        val next = if (on) state.selection + job.location else state.selection - job.location
-                        session.setSelection(next)
-                    },
+                    onToggle = { session.toggleJob(job.location) },
                     onPreview = {
                         PreviewHandoff.location = job.location
                         router.push(Route.Preview)
@@ -305,19 +281,19 @@ fun JobsScreen(
                 )
             }
 
-            if (visible.isEmpty() && state.upload == null && !preparingDocuments && state.busy == null) {
+            if (visible.isEmpty() && state.upload == null && !preparingDocuments) {
                 item(key = "empty") {
                     QueueEmpty(
                         state = state,
                         showReleased = showReleased,
-                        onPickDocument = onPickDocument,
                         onRetry = { session.refresh() },
                         onDiagnostics = { router.push(Route.Diagnostics) },
                     )
                 }
             }
 
-            if (state.nextJobsPage != null && visible.isNotEmpty()) {
+            // Also under an empty list: the first page can hold nothing but released jobs.
+            if (state.nextJobsPage != null) {
                 item(key = "load-more") {
                     LoadMorePill(state = state, onLoadMore = { session.loadMoreJobs() })
                 }
@@ -329,27 +305,30 @@ fun JobsScreen(
         }
     }
 
+    val jobsToCancel = state.jobs.filter { it.pending && it.location in cancelLocations }
     if (jobsToCancel.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { jobsToCancel = emptyList() },
+            onDismissRequest = { cancelLocations = arrayListOf() },
             title = { Text(if (jobsToCancel.size == 1) "Cancel print job?" else "Cancel print jobs?") },
             text = {
                 val document = jobsToCancel.singleOrNull()?.name?.takeIf(String::isNotBlank)
-                Text(when {
-                    document != null -> "Remove $document from the print queue?"
-                    jobsToCancel.size == 1 -> "Remove this document from the print queue?"
-                    else -> "Remove ${jobsToCancel.size} documents from the print queue?"
-                })
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(when {
+                        document != null -> "Remove $document from the print queue?"
+                        jobsToCancel.size == 1 -> "Remove this document from the print queue?"
+                        else -> "Remove ${jobsToCancel.size} documents from the print queue?"
+                    })
+                    blocked?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    session.deleteJobs(jobsToCancel)
-                    jobsToCancel = emptyList()
-                }, enabled = state.busy == null && state.upload == null) {
+                    if (session.deleteJobs(jobsToCancel)) cancelLocations = arrayListOf()
+                }, enabled = blocked == null) {
                     Text(if (jobsToCancel.size == 1) "Cancel job" else "Cancel jobs")
                 }
             },
-            dismissButton = { TextButton(onClick = { jobsToCancel = emptyList() }) { Text("Keep in queue") } },
+            dismissButton = { TextButton(onClick = { cancelLocations = arrayListOf() }) { Text("Keep in queue") } },
         )
     }
 
@@ -358,7 +337,7 @@ fun JobsScreen(
         PrintOptionsDialog(
             jobs = printOptionJobs,
             canEdit = state.capabilities?.finishingUpdateAllowed != false,
-            enabled = state.busy == null && state.upload == null,
+            enabled = blocked == null,
             onDismiss = { printOptionLocations = arrayListOf() },
             onApply = { edits ->
                 if (session.applyFinishing(printOptionJobs, edits)) printOptionLocations = arrayListOf()
@@ -366,30 +345,19 @@ fun JobsScreen(
         )
     }
 
-    costPreview?.let { preview ->
+    if (costPreview != null || estimateJob != null) {
         EstimateDialog(
-            preview = preview,
-            onDismiss = { costPreview = null },
-            onRetry = { session.previewCost(chosen) { costPreview = it } },
+            preview = costPreview,
+            onDismiss = closeEstimate,
+            onRetry = estimate,
             onChargeTo = {
-                costPreview = null
-                fundingOpen = true
+                closeEstimate()
+                router.push(Route.CostCenters)
             },
         )
     }
 
-    if (fundingOpen) {
-        FundingPicker(
-            state = state,
-            onDismiss = { fundingOpen = false },
-            onSearch = session::searchCostCenters,
-            onRemove = { session.unsaveCostCenter(it) },
-            onPick = { code ->
-                session.setCostCenter(code)
-                fundingOpen = false
-            },
-        )
-    }
+
 }
 
 // --------------------------------------------------------------------------- strip
@@ -408,10 +376,61 @@ private fun BusyStrip(label: String) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            CircularProgressIndicator(Modifier.size(14.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
+}
+
+/**
+ * Why the queue on screen may be out of date. Not an error screen (§5.6): the list is real and still
+ * readable, and releasing stays available because the server decides that, not this card.
+ */
+@Composable
+private fun QueueReadCard(state: AppState, onRetry: () -> Unit, onLoadMore: () -> Unit) {
+    val note = queueReadNote(state, rememberNow()) ?: return
+    val running = if (note.loadingMore) state.loadingMoreJobs else state.refreshing
+    NoteCard(
+        title = note.title,
+        body = note.body,
+        icon = Lucide.CloudOff,
+        tone = MasonTone.Warn,
+        announce = true,
+        action = {
+            TextButton(
+                onClick = if (note.loadingMore) onLoadMore else onRetry,
+                enabled = !running,
+                colors = ButtonDefaults.textButtonColors(contentColor = currentMasonColors.onWarnContainer),
+            ) { Text(if (running) "Retrying…" else "Retry") }
+        },
+    )
+}
+
+/** Something the user asked for that failed. It stays until dismissed, or until the connection is back. */
+@Composable
+private fun ActionFailureCard(failure: PharosFailure, onDismiss: () -> Unit) {
+    val offline = failure is PharosFailure.Offline
+    NoteCard(
+        title = if (offline) "The print server did not answer" else failure.headline(),
+        body = when {
+            offline -> "Check your connection. The request may have arrived, so check the queue before trying again."
+            else -> failure.detailLine()
+                ?: if (failure.retryable) "This is usually temporary." else "The server gave no more detail."
+        },
+        icon = Lucide.CircleAlert,
+        tone = MasonTone.Error,
+        announce = true,
+        action = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+            ) { Text("Dismiss") }
+        },
+    )
 }
 
 // --------------------------------------------------------------------------- funding strip
@@ -432,7 +451,7 @@ private fun fundingVariantFor(state: AppState): FundingVariant {
     return when {
         state.costCenter?.isNotBlank() == true -> FundingVariant.Department
         balance != null && balance < 0.0 -> FundingVariant.Arrears
-        state.stale -> FundingVariant.Cached
+        state.balanceStale -> FundingVariant.Cached
         state.purseBreakdown.isNotEmpty() -> FundingVariant.Purses
         else -> FundingVariant.Plain
     }
@@ -523,11 +542,11 @@ private fun StripBody(
             Triple(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface, false)
     }
     val icon = when (variant) {
-        FundingVariant.Department -> Icons.Filled.BusinessCenter
-        FundingVariant.Arrears -> Icons.Filled.Error
-        FundingVariant.Cached -> Icons.Filled.Schedule
-        FundingVariant.Purses -> Icons.Filled.Savings
-        FundingVariant.Plain -> Icons.Filled.AccountBalanceWallet
+        FundingVariant.Department -> Lucide.BriefcaseBusiness
+        FundingVariant.Arrears -> Lucide.CircleAlert
+        FundingVariant.Cached -> Lucide.Clock
+        FundingVariant.Purses -> Lucide.PiggyBank
+        FundingVariant.Plain -> Lucide.Wallet
     }
     val balance = state.balanceText ?: "—"
     val purses = state.purseBreakdown
@@ -627,7 +646,7 @@ private fun StripBody(
                 ) { Text("Add funds", maxLines = 1) }
             } else {
                 Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
+                    Lucide.ArrowRight,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = content,
@@ -658,7 +677,7 @@ private fun ListHeader(
                 Text(
                     if (showReleased) "All queue jobs" else "Waiting to release",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f, fill = false).semantics { heading() },
                 )
                 InfoTip(
                     term = "Waiting to release",
@@ -666,29 +685,14 @@ private fun ListHeader(
                         "and release it there. That is when it prints and when you pay.",
                 )
             }
-            if (visible.isNotEmpty()) {
-                if (state.selection.isNotEmpty()) {
-                    TextButton(onClick = onClear) { Text("Clear") }
-                } else {
-                    TextButton(onClick = onSelectAll) { Text("Select all") }
-                }
+            if (state.selection.isNotEmpty()) {
+                TextButton(onClick = onClear) { Text("Clear selection") }
+            } else if (visible.any { it.pending }) {
+                TextButton(onClick = onSelectAll) { Text("Select all") }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                buildString {
-                    state.jobsCount?.let { append("$it on the server") }
-                    if (state.loadedAt > 0L) {
-                        if (isNotEmpty()) append("  ·  ")
-                        append("read ").append(humanDuration(System.currentTimeMillis() - state.loadedAt)).append(" ago")
-                    }
-                }.ifBlank { "not read yet" },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            QueueAge(state.jobsCount, state.loadedAt, Modifier.weight(1f))
             /*
              * A button that names what it will do, not a switch labelled "Released". The switch sat
              * in a row of status text, which read as a statement about the jobs rather than a control
@@ -696,10 +700,27 @@ private fun ListHeader(
              * them. The heading above changes with it, so the two always agree.
              */
             TextButton(onClick = { onToggleShowReleased(!showReleased) }) {
-                Text(if (showReleased) "Show waiting only" else "Show all queue jobs")
+                Text(if (showReleased) "Waiting only" else "Show all")
             }
         }
     }
+}
+
+@Composable
+private fun QueueAge(count: Long?, loadedAt: Long, modifier: Modifier = Modifier) {
+    val now = rememberNow()
+    Text(
+        buildString {
+            count?.let { append("$it ${if (it == 1L) "job" else "jobs"}") }
+            if (loadedAt > 0L) {
+                if (isNotEmpty()) append("  ·  ")
+                append(if (now - loadedAt < 60_000L) "Updated just now" else "Updated ${humanDuration(now - loadedAt)} ago")
+            }
+        }.ifBlank { "Loading queue" },
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
 }
 
 // --------------------------------------------------------------------------- job row
@@ -740,11 +761,11 @@ private fun JobRow(
     var restriction by remember(job.id) { mutableStateOf<QueuePrintSetting?>(null) }
 
     Card(
-        modifier = Modifier.fillMaxWidth().selectable(
-            selected = checked,
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = checked,
             enabled = job.pending,
             role = Role.Checkbox,
-            onClick = { onToggle(!checked) },
+            onValueChange = onToggle,
         ),
         shape = RoundedCornerShape(radius),
         colors = CardDefaults.cardColors(
@@ -753,90 +774,80 @@ private fun JobRow(
             contentColor = if (checked) MaterialTheme.colorScheme.onSecondaryContainer
                 else MaterialTheme.colorScheme.onSurface,
         ),
-        border = if (checked) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = if (ThemeChoice.highContrast) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
     ) {
-        BoxWithConstraints(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 4.dp)) {
-            val stackPrice = maxWidth < 280.dp * LocalDensity.current.fontScale
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Checkbox(
-                        checked = checked,
-                        onCheckedChange = null,
-                        enabled = job.pending,
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            job.name ?: "Untitled document",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val summary = queuePageCount(job) ?: when {
-                            job.isProcessing -> "Preparing document"
-                            job.analysisFailed -> "Page count unavailable"
-                            else -> null
-                        }
-                        summary?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    if (!stackPrice) JobPrice(job, state)
-                }
-                if (stackPrice) JobPrice(job, state, inline = true)
-
-                if (settings.isNotEmpty()) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        settings.forEach { setting ->
-                            QueueSettingChip(setting, onExplain = { restriction = setting })
-                        }
-                    }
-                }
-
-                if (status.label != MasonJobStatus.Held || job.needsPassword) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (status.label != MasonJobStatus.Held) StatusChip(status.icon, status.label, status.tone)
-                        if (job.needsPassword) FactChip(Icons.Filled.VisibilityOff, "Needs its password", tone = MasonTone.Warn)
-                    }
-                }
-                // Pending jobs use the shared Pay with choice; a saved code is historical metadata.
-                if (job.isReleased) job.costCenterCode?.takeIf { it.isNotBlank() }?.let {
-                    Text("Cost center: $it", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        Column(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Checkbox(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = job.pending,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
                 Text(
-                    timingLine(job),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    job.name ?: "Untitled document",
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+            }
+            val summary = buildList {
+                val range = job.finishing?.pageRange?.takeIf { it.isNotBlank() }
+                val pages = range?.let { "Pages $it" } ?: queuePageCount(job) ?: when {
+                    job.isProcessing -> "Preparing document"
+                    job.analysisFailed -> "Page count unavailable"
+                    else -> null
+                }
+                pages?.let { add(it) }
+                settings.filter { it.restriction == null }.forEach { add(it.label) }
+            }
+            if (summary.isNotEmpty()) {
+                Text(summary.joinToString("  \u00B7  "), style = MaterialTheme.typography.bodyMedium,
+                    color = if (checked) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val locked = settings.filter { it.restriction != null }
+            if (locked.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    locked.forEach { setting ->
+                        LockedSetting(setting, onExplain = { restriction = setting })
+                    }
+                }
+            }
+            if (status.label != MasonJobStatus.Held || job.needsPassword) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (status.label != MasonJobStatus.Held) StatusChip(status.icon, status.label, status.tone)
+                    if (job.needsPassword) FactChip(Lucide.EyeOff, "Needs its password", tone = MasonTone.Warn)
+                }
+            }
+            // Pending jobs use the shared Pay with choice; a saved code is historical metadata.
+            if (job.isReleased) job.costCenterCode?.takeIf { it.isNotBlank() }?.let {
+                Text("Cost center: $it", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            JobTiming(job, state.loadedAt)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                JobPrice(job, state)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (job.pending) TextButton(
                         onClick = onPrintOptions,
                         modifier = Modifier.semantics { contentDescription = "Print options for ${job.name ?: "this document"}" },
                     ) {
-                        ButtonGlyph(Icons.Filled.Tune)
-                        Text("Print options")
+                        ButtonGlyph(Lucide.SlidersHorizontal)
+                        Text("Options")
                     }
                     TextButton(
                         onClick = onPreview,
                         modifier = Modifier.semantics { contentDescription = "Preview ${job.name ?: "this document"}" },
                     ) {
-                        Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Lucide.Eye, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Preview")
                     }
@@ -847,7 +858,7 @@ private fun JobRow(
     restriction?.let { setting ->
         AlertDialog(
             onDismissRequest = { restriction = null },
-            icon = { Icon(Icons.Filled.Lock, null, tint = currentMasonColors.warn) },
+            icon = { Icon(Lucide.Lock, null, tint = currentMasonColors.warn) },
             title = { Text("Setting fixed by the server") },
             text = {
                 Text("The print server does not allow changes to ${setting.restriction} for this document. " +
@@ -859,48 +870,27 @@ private fun JobRow(
 }
 
 @Composable
-private fun QueueSettingChip(setting: QueuePrintSetting, onExplain: () -> Unit) {
-    val locked = setting.restriction != null
-    val colours = currentMasonColors
-    val (background, foreground) = when {
-        locked -> colours.warnContainer to colours.onWarnContainer
-        setting.kind == QueueSettingKind.Colour -> colours.colourPrintContainer to colours.onColourPrintContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val icon = if (locked) Icons.Filled.Lock else when (setting.kind) {
-        QueueSettingKind.Colour -> Icons.Filled.Palette
-        QueueSettingKind.Mono -> Icons.Filled.Tonality
-        QueueSettingKind.Sides -> Icons.Filled.FlipToFront
-        QueueSettingKind.Copies -> Icons.Filled.ContentCopy
-        QueueSettingKind.Layout -> Icons.Filled.ViewModule
-    }
-    val label = setting.label + if (locked) " · fixed" else ""
-    val content: @Composable () -> Unit = {
+private fun LockedSetting(setting: QueuePrintSetting, onExplain: () -> Unit) {
+    Surface(
+        onClick = onExplain,
+        shape = MaterialTheme.shapes.small,
+        color = currentMasonColors.warnContainer,
+        contentColor = currentMasonColors.onWarnContainer,
+        modifier = Modifier.semantics { contentDescription = "${setting.label}, fixed by the server. Show details" },
+    ) {
         Row(
             Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, null, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium)
+            Icon(Lucide.Lock, null, modifier = Modifier.size(16.dp))
+            Text("${setting.label} \u00B7 fixed", style = MaterialTheme.typography.labelMedium)
         }
-    }
-    if (locked) {
-        Surface(
-            onClick = onExplain,
-            shape = MaterialTheme.shapes.small,
-            color = background,
-            contentColor = foreground,
-            modifier = Modifier.semantics { contentDescription = "${setting.label}, fixed by the server. Show details" },
-            content = content,
-        )
-    } else {
-        Surface(shape = MaterialTheme.shapes.small, color = background, contentColor = foreground, content = content)
     }
 }
 
 @Composable
-private fun JobPrice(job: PrintJob, state: AppState, inline: Boolean = false) {
+private fun JobPrice(job: PrintJob, state: AppState) {
     val amount = if (job.costUnknown) "—" else moneyOf(state, job.cost)
     val label = when {
         job.costUnknown && stillAwaitsCosting(job) -> "calculating"
@@ -908,20 +898,15 @@ private fun JobPrice(job: PrintJob, state: AppState, inline: Boolean = false) {
         job.isReleased -> "reported"
         else -> "estimate"
     }
-    if (inline) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            MoneyText(amount)
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    } else {
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            MoneyText(amount)
-            Text(label, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 2)
-        }
+    // One phrase: on its own the placeholder is read out as "dash".
+    val spoken = Modifier.clearAndSetSemantics {
+        contentDescription = if (job.costUnknown) "Price: $label" else "$amount, $label"
+    }
+    Column(spoken) {
+        if (!job.costUnknown) Text(amount, style = MaterialTheme.typography.titleMedium)
+        Text(label, style = MaterialTheme.typography.bodySmall)
     }
 }
-
 
 /**
  * The one quiet line of facts under a job's title: the page summary plus the finishing the server
@@ -936,6 +921,7 @@ internal fun specLine(job: PrintJob): String {
             (fin.copies ?: 1L).takeIf { it > 1L }?.let { "$it copies" },
             fin.duplex?.let { if (it) "double-sided" else "one-sided" },
             fin.pagesPerSide?.takeIf { it > 1 }?.let { "$it per side" },
+            fin.pageRange?.takeIf { it.isNotBlank() }?.let { "pages $it" },
         ).joinToString(" · ").ifBlank { null }
     }
     /*
@@ -950,16 +936,31 @@ internal fun specLine(job: PrintJob): String {
     ).joinToString(", ")
 }
 
-/** "Sent 4 minutes ago · expires in 6 days", built from the server's own fields. */
-private fun timingLine(job: PrintJob): String {
+@Composable
+private fun JobTiming(job: PrintJob, readAt: Long) {
+    Text(
+        timingLine(job, readAt, rememberNow()),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * "Sent 4 minutes ago · expires in 6 days", built from the server's own fields. The server's age was
+ * true at [readAt], so the time since then is added.
+ */
+private fun timingLine(job: PrintJob, readAt: Long, now: Long): String {
     val parts = mutableListOf<String>()
     val age = job.submissionAgeSeconds
+    val sinceRead = if (readAt > 0L) (now - readAt).coerceAtLeast(0L) else 0L
     when {
-        age != null -> parts += "sent ${humanDuration((age * 1000).toLong())} ago"
+        age != null -> parts += "sent ${humanDuration((age * 1000).toLong() + sinceRead)} ago"
         job.submittedAt != null -> parts += "sent ${formatInstant(job.submittedAt)}"
     }
     job.expiresAt?.let { exp ->
-        val until = Duration.between(Instant.now(), exp)
+        val until = Duration.between(Instant.ofEpochMilli(now), exp)
         parts += when {
             until.isNegative -> "expired ${humanDuration(-until.toMillis())} ago"
             until.toDays() >= 1 -> "expires in ${until.toDays()} d"
@@ -976,35 +977,61 @@ private fun timingLine(job: PrintJob): String {
 private fun QueueEmpty(
     state: AppState,
     showReleased: Boolean,
-    onPickDocument: () -> Unit,
     onRetry: () -> Unit,
     onDiagnostics: () -> Unit,
 ) {
+    val neverRead = state.loadedAt == 0L && state.jobs.isEmpty()
+    val problem = state.readFailure
     Spacer(Modifier.height(24.dp))
     when {
+        neverRead && problem == null && state.refreshing -> Column(
+            Modifier.fillMaxWidth().padding(vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(Modifier.clearAndSetSemantics {})
+            Text(
+                "Loading your queue…",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+
+        neverRead -> {
+            EmptyState(
+                title = "Couldn't load your queue",
+                body = problem?.let(::readCause) ?: "The queue has not been read yet.",
+                icon = Lucide.CloudOff,
+            )
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(onClick = onRetry, enabled = !state.refreshing, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.refreshing) "Trying again…" else "Try again")
+            }
+        }
+
+        state.nextJobsPage != null -> {
+            EmptyState(
+                title = "No waiting jobs so far",
+                body = "None of the jobs loaded here are waiting. Load more to see the rest.",
+                icon = Lucide.PrinterX,
+            )
+        }
+
         showReleased -> {
             EmptyState(
                 title = "No jobs",
                 body = "The server queue is empty. See Released jobs and charges for print activity.",
-                icon = Icons.Filled.PrintDisabled,
+                icon = Lucide.PrinterX,
             )
         }
 
-        state.stale && state.jobs.isEmpty() -> {
-            /*
-             * The empty state that is not really empty: there may well be jobs, but they are on a
-             * server this phone cannot reach right now, and nothing was ever cached to show instead.
-             */
+        // Empty as of the last read only. The card above gives the age and the retry.
+        state.stale -> {
             EmptyState(
-                title = "No cached queue",
-                body = "Mason Print could not reach ${state.host}, and there is no earlier queue to " +
-                    "show. Jobs you sent from another device stay invisible until the server answers.",
-                icon = Icons.Filled.CloudOff,
+                title = "Nothing was waiting",
+                body = "That was the last time the queue was read. Jobs sent since then will show after the next update.",
+                icon = Lucide.CloudOff,
             )
-            Spacer(Modifier.height(12.dp))
-            FilledTonalButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                Text("Try again")
-            }
         }
 
         state.canPrint.not() -> {
@@ -1014,11 +1041,11 @@ private fun QueueEmpty(
                 title = "Nothing waiting to print",
                 body = state.capabilities?.uploadBlockReason
                     ?: "This account is not allowed to upload documents to this queue.",
-                icon = Icons.Filled.PrintDisabled,
+                icon = Lucide.PrinterX,
             )
             Spacer(Modifier.height(12.dp))
             OutlinedButton(onClick = onDiagnostics, modifier = Modifier.fillMaxWidth()) {
-                ButtonGlyph(Icons.Filled.Language)
+                ButtonGlyph(Lucide.Globe)
                 Text("Why, in detail")
             }
         }
@@ -1026,16 +1053,9 @@ private fun QueueEmpty(
         else -> {
             EmptyState(
                 title = "Nothing waiting to print",
-                body = "Upload a document from this app, or share a file to Mason Print from any " +
-                    "other app. Jobs are held here for seven days, and you pay when you release " +
-                    "one at a printer.",
-                icon = Icons.Filled.PrintDisabled,
+                body = "Tap Upload or share a document to Mason Print to get started.",
+                icon = Lucide.PrinterX,
             )
-            Spacer(Modifier.height(12.dp))
-            FilledTonalButton(onClick = onPickDocument, modifier = Modifier.fillMaxWidth()) {
-                ButtonGlyph(Icons.Filled.Add)
-                Text("Upload a document")
-            }
         }
     }
     Spacer(Modifier.height(24.dp))
@@ -1049,15 +1069,21 @@ private fun LoadMorePill(state: AppState, onLoadMore: () -> Unit) {
      */
     OutlinedButton(
         onClick = onLoadMore,
+        enabled = !state.loadingMoreJobs,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         shape = MasonPillShape,
     ) {
-        Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp))
+        if (state.loadingMoreJobs) {
+            CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+        } else {
+            Icon(Lucide.ChevronDown, null, Modifier.size(18.dp))
+        }
         Spacer(Modifier.width(8.dp))
         Text(
             // The server's `Count`, not a page size: the app does not get to promise "20 more" when the
             // page it was handed happened to be shorter.
-            state.jobsCount?.let { "Load more  ·  $it on the server" } ?: "Load more",
+            if (state.loadingMoreJobs) "Loading more jobs…"
+            else state.jobsCount?.let { "Load more  ·  $it on the server" } ?: "Load more",
             style = MaterialTheme.typography.labelLarge,
         )
     }
@@ -1071,14 +1097,31 @@ private fun LoadMorePill(state: AppState, onLoadMore: () -> Unit) {
  * `blocked` here is a wire fact, not a guess: GMU answered `-1` for the total, or the bulk cost call
  * came back with `JobRelease_JobsFailedCosting` inside an HTTP 200. Both mean "the server will not
  * release this", so the dialog says so before the walk rather than after.
+ *
+ * [preview] is null while the server is still being asked.
  */
 @Composable
 private fun EstimateDialog(
-    preview: CostPreview,
+    preview: CostPreview?,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
     onChargeTo: () -> Unit,
 ) {
+    if (preview == null) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Estimated cost") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+                    Text("Checking the price…", Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        )
+        return
+    }
+    val unpriced = preview.reason != null || preview.blocked || preview.failed
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Estimated cost") },
@@ -1091,6 +1134,12 @@ private fun EstimateDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 when {
+                    preview.failure != null -> Text(
+                        readCause(preview.failure),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+
                     preview.reason != null -> Text(
                         preview.reason,
                         style = MasonType.monoSmall,
@@ -1125,8 +1174,8 @@ private fun EstimateDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = if (preview.reason != null || preview.blocked) onRetry else onDismiss) {
-                Text(if (preview.reason != null || preview.blocked) "Try again" else "OK")
+            TextButton(onClick = if (unpriced) onRetry else onDismiss) {
+                Text(if (unpriced) "Try again" else "OK")
             }
         },
         dismissButton = {
@@ -1134,234 +1183,6 @@ private fun EstimateDialog(
         },
     )
 }
-
-/**
- * Who pays.
- *
- * Only [dev.ahnafnafee.masonprint.data.model.Capabilities.usableCostCenters] is offered, never the granted-only
- * view: on GMU the account's *own* cost centre arrives with `Grant: false`, so filtering by grant
- * hides the one code that actually works. `Active` is the flag that means "this code still accepts
- * charges" — legality itself is the server's decision at release, which is why a typed-in code that
- * appears nowhere in this list can still succeed.
- */
-@Composable
-private fun FundingPicker(
-    state: AppState,
-    onDismiss: () -> Unit,
-    onSearch: (String) -> Unit,
-    onRemove: (String) -> Unit,
-    onPick: (String?) -> Unit,
-) {
-    var draft by remember { mutableStateOf(state.costCenter.orEmpty()) }
-    val centres = state.capabilities?.usableCostCenters.orEmpty()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Work, null) },
-        title = { Text("Who pays for this?") },
-        text = {
-            // Scrollable: saved codes, the account's own list and search results together can be
-            // taller than a dialog, and a cut-off confirm button is no confirm button.
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SelectableFundingRow(
-                    label = "My own balance",
-                    supporting = state.purseBreakdown
-                        .joinToString(" · ") {
-                            "${it.name} ${state.capabilities?.formats?.money(it.amount) ?: it.amount}"
-                        }
-                        .ifBlank {
-                            /*
-                             * Which purse this actually is, said where the choice is made.
-                             *
-                             * The print system keeps its own bank (`PrintCenter."Bank"`), separate
-                             * from the campus card. A student holding money on their card and reading
-                             * $0.00 here concludes the app is broken, which is the most reliable way
-                             * to be wrong about this app: the number is exactly what `/logon`
-                             * returned, and at GMU that payload is literally
-                             * `"Balance":{"Amount":"0.00","Purses":[]}`.
-                             *
-                             * Said only when the number is zero and the server refuses top-ups,
-                             * which is the one combination that looks like a fault. A deployment
-                             * that takes payments in-app has an Add Funds button instead and needs
-                             * no explaining. (This used to be a third paragraph on the queue hero;
-                             * the hero is one row now, and this is the screen it was pointing at.)
-                             */
-                            val zero = (state.user?.balance?.let { it.amount ?: it.total } ?: 0.0) == 0.0
-                            val bank = state.capabilities?.bankName?.takeIf { it.isNotBlank() }
-                            if (zero && bank != null && state.capabilities?.canAddFunds != true) {
-                                "Your $bank balance — not your campus card"
-                            } else {
-                                state.balanceText ?: "Balance shown at the top of the screen"
-                            }
-                        },
-                    selected = draft.isBlank(),
-                    onClick = { draft = "" },
-                )
-                /*
-                 * Codes this phone remembers the account charging to. The server publishes no
-                 * directory of codes, so this is the only place the code a department handed out
-                 * lives between uses — including one typed by hand, which is saved the moment it is
-                 * charged to. Shown before the account's own list because these are the ones this
-                 * student actually uses; hidden for any code the server already lists, so no code
-                 * appears twice.
-                 */
-                val listed = centres.map { it.code.lowercase() }.toSet()
-                val saved = state.savedCostCenters.filter { it.code.lowercase() !in listed }
-                if (saved.isNotEmpty()) {
-                    SectionLabel("Saved for reuse")
-                    saved.forEach { entry ->
-                        SelectableFundingRow(
-                            label = entry.code,
-                            supporting = entry.description ?: "Saved on this phone",
-                            selected = draft.equals(entry.code, ignoreCase = true),
-                            onClick = { draft = entry.code },
-                            trailing = {
-                                // Removing a shortcut is not switching funding — the row is the
-                                // choice, the ✕ only edits the list of shortcuts.
-                                IconButton(onClick = { onRemove(entry.code) }) {
-                                    Icon(
-                                        Icons.Filled.Close,
-                                        contentDescription = "Remove ${entry.code} from saved",
-                                    )
-                                }
-                            },
-                        )
-                    }
-                }
-                centres.forEach { centre ->
-                    SelectableFundingRow(
-                        label = centre.code,
-                        supporting = listOfNotNull(
-                            centre.description,
-                            if (centre.granted) "Grant" else "Department account",
-                            // `Complete` is the server saying the code has every segment it needs, not a
-                            // yes/no on the student being allowed to use it — so this warns, it does not veto.
-                            if (!centre.complete) "Incomplete code. This server may refuse it" else null,
-                        ).joinToString("  ·  "),
-                        selected = draft.equals(centre.code, ignoreCase = true),
-                        onClick = { draft = centre.code },
-                    )
-                }
-                if (state.costCenterResults.isNotEmpty()) {
-                    SectionLabel("Found on this server")
-                    state.costCenterResults.forEach { centre ->
-                        SelectableFundingRow(
-                            label = centre.code,
-                            supporting = listOfNotNull(
-                                centre.description,
-                                if (!centre.active) "Not active" else null,
-                            ).joinToString("  ·  "),
-                            selected = draft.equals(centre.code, ignoreCase = true),
-                            onClick = { draft = centre.code },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    label = { Text("Department code") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, keyboardType = KeyboardType.Text),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch(draft) }),
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { onSearch(draft) },
-                            enabled = !state.searchingCostCenters && draft.isNotBlank(),
-                        ) {
-                            if (state.searchingCostCenters) {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Filled.Search, contentDescription = "Search cost centres")
-                            }
-                        }
-                    },
-                )
-                Text(
-                    "Type a code your department gave you, or search. Every code you charge to is " +
-                        "saved on this phone for next time. The server decides whether a code is " +
-                        "valid when the job is released, so a code that is not listed here can " +
-                        "still work.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        /*
-         * The confirm button names what it is about to do, rather than saying "Use this" and leaving
-         * the reader to work out which of the rows above "this" refers to.
-         *
-         * The other button is now a plain Cancel. It used to read "My own balance" and *apply* that
-         * — the same words as a row in the list directly above it, but a different control doing a
-         * different thing, so the dialog offered two ways to choose one option and no way to back
-         * out. Choosing is what the rows are for; a dismiss button dismisses.
-         */
-        confirmButton = {
-            TextButton(onClick = { onPick(draft.ifBlank { null }) }) {
-                Text(
-                    if (draft.isBlank()) "Use my own balance" else "Charge to ${draft.trim()}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/**
- * A pickable funding row.
- *
- * Not `ListItem`: in Material3 1.5 every `headlineContent` overload of it is deprecated, with the
- * headline moved into a trailing `content` lambda, so a row built on it compiles with a warning today
- * and breaks on the next bump. A `Surface` + `Row` is four lines and is not going anywhere.
- */
-@Composable
-private fun SelectableFundingRow(
-    label: String,
-    supporting: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-        contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            Modifier.padding(start = 12.dp, top = 10.dp, end = 4.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                if (selected) Icons.Filled.CheckCircle else Icons.AutoMirrored.Filled.HelpOutline,
-                null,
-                Modifier.size(18.dp),
-            )
-            Column(Modifier.weight(1f)) {
-                Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (supporting.isNotBlank()) {
-                    Text(
-                        supporting,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            trailing?.invoke()
-        }
-    }
-}
-
 
 // --------------------------------------------------------------------------- small pure helpers
 

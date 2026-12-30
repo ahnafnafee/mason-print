@@ -1,12 +1,16 @@
 package dev.ahnafnafee.masonprint.data.net
 
 import dev.ahnafnafee.masonprint.data.model.PharosError
+import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 /**
  * Every way a Pharos request can fail, in the terms the UI actually needs.
@@ -58,13 +62,27 @@ sealed interface PharosFailure {
         override val retryable get() = true
     }
 
-    /** Distinguishes "the server is thinking" from "the radio is off" — different advice. */
+    /**
+     * Distinguishes "the server is thinking" from "the radio is off" — different advice.
+     *
+     * [writePhase] is true only for an upload whose body had not fully left the phone. False on an
+     * upload means every byte was sent, so the document may already be in the queue.
+     */
     data class Timeout(val writePhase: Boolean) : PharosFailure {
         override val retryable get() = true
     }
 
     /** Certificate we have not been shown before. The UI asks about *this* fingerprint. */
     data class TlsNotTrusted(val host: String, val fingerprint: String, val subject: String?) : PharosFailure
+
+    /** TLS failed for a reason the user cannot approve away, so this never opens the trust prompt. */
+    data class TlsFailed(val summary: String, val detail: String?) : PharosFailure
+
+    /** This phone could not read the document: grant revoked, file deleted, provider failed. */
+    data class SourceUnreadable(val fileName: String, val detail: String?) : PharosFailure
+
+    /** The user stopped an upload. [afterSend] = every byte had left the phone, so the job may exist. */
+    data class Cancelled(val afterSend: Boolean) : PharosFailure
 
     /** The host is not a Pharos server, or not reachable as one. */
     data class NotAPharosServer(val detail: String?) : PharosFailure
@@ -98,7 +116,8 @@ val <T> ApiResult<T>.isOk: Boolean get() = this is ApiResult.Ok
  *
  * A handshake failure is unwrapped to find [UntrustedCertificateException], because JSSE always
  * buries the real reason inside `SSLHandshakeException` — and "we have never seen this
- * certificate" needs a different conversation with the user than "the network is down".
+ * certificate" needs a different conversation with the user than "the network is down". Any other
+ * TLS error has no certificate to approve and must not become [PharosFailure.TlsNotTrusted].
  */
 fun IOException.toPharosFailure(writePhase: Boolean): PharosFailure {
     var cause: Throwable? = this
@@ -106,12 +125,28 @@ fun IOException.toPharosFailure(writePhase: Boolean): PharosFailure {
         if (cause is UntrustedCertificateException) {
             return PharosFailure.TlsNotTrusted(cause.host, cause.fingerprint, cause.subject)
         }
+        if (cause is UploadSourceUnreadable) {
+            return PharosFailure.SourceUnreadable(cause.fileName, cause.cause?.toString())
+        }
         cause = cause.cause
     }
     return when (this) {
-        is SocketTimeoutException -> PharosFailure.Timeout(writePhase)
-        is UnknownHostException, is ConnectException, is SocketException -> PharosFailure.Offline
-        is SSLException -> PharosFailure.TlsNotTrusted("", "unavailable", localizedMessage)
-        else -> PharosFailure.Unknown(this)
+        // OkHttp's callTimeout is a bare InterruptedIOException, not a SocketTimeoutException.
+        is SocketTimeoutException, is InterruptedIOException -> PharosFailure.Timeout(writePhase)
+        is UnknownHostException, is ConnectException, is SocketException, is EOFException -> PharosFailure.Offline
+        is SSLPeerUnverifiedException ->
+            PharosFailure.TlsFailed("The server's certificate does not name this address", localizedMessage)
+        is SSLHandshakeException ->
+            PharosFailure.TlsFailed("A secure connection to the server could not be set up", localizedMessage)
+        // Any other SSLException is a connection that dropped mid-stream.
+        is SSLException -> PharosFailure.Offline
+        // OkHttp's wording for a peer that hung up before or during its answer.
+        else -> if (message.orEmpty().startsWith("unexpected end of stream")) PharosFailure.Offline
+        else PharosFailure.Unknown(this)
     }
 }
+
+private val Sha256Fingerprint = Regex("([0-9A-F]{2}:){31}[0-9A-F]{2}", RegexOption.IGNORE_CASE)
+
+/** True for `AA:BB:…` with 32 octets, the only shape a real certificate fingerprint has here. */
+fun String.isSha256Fingerprint(): Boolean = Sha256Fingerprint.matches(this)

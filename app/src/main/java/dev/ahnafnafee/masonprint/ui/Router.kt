@@ -3,8 +3,9 @@ package dev.ahnafnafee.masonprint.ui
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
-
 
 /**
  * The destinations in the redesign.
@@ -60,6 +61,7 @@ enum class Route(val id: String) {
 
     /** Balance, purses, transactions, what the server allows. Prototype §3.10. */
     Account("account"),
+    Appearance("appearance"),
 
     /** Browse and search the cost centres this account may charge. Prototype §3.11. */
     CostCenters("costcenter"),
@@ -118,13 +120,13 @@ class Router(start: Route) {
         push(route)
     }
 
-    /** Finish the printer picker or return to the review that opened it. */
+    /**
+     * Finish the printer picker or return to the review that opened it. The picker stays below a new
+     * review, so Back after a wrong pick returns to the list.
+     */
     fun reviewSelectedPrinter() {
-        when {
-            current != Route.Release -> push(Route.Confirm)
-            stack.getOrNull(stack.lastIndex - 1) == Route.Confirm -> pop()
-            else -> replaceTop(Route.Confirm)
-        }
+        if (current == Route.Release && stack.getOrNull(stack.lastIndex - 1) == Route.Confirm) pop()
+        else push(Route.Confirm)
     }
 
     fun pop(): Route? {
@@ -142,8 +144,30 @@ class Router(start: Route) {
         stack = listOf(route)
     }
 
+    /** The whole stack, root first. */
+    val frames: List<Route> get() = stack
+
+    /** Cut a restored stack at the first frame above the root whose subject is [lost]. */
+    fun cutAt(lost: (Route) -> Boolean) {
+        stack = stack.take(1) + stack.drop(1).takeWhile { !lost(it) }
+    }
+
     /** Every frame below the current one, deepest first. Used for a breadcrumb, if one is ever wanted. */
     fun trail(): List<Route> = stack.dropLast(1)
 
     override fun toString(): String = stack.joinToString(" › ") { it.id }
+
+    companion object {
+        /** Keeps the stack when Android rebuilds the activity. */
+        val Saver: Saver<Router, Any> = listSaver(
+            save = { router -> router.frames.map { it.id } },
+            restore = { ids -> restored(ids) },
+        )
+
+        internal fun restored(ids: List<String>): Router? {
+            val routes = ids.mapNotNull { Route.of(it) }
+            if (routes.isEmpty()) return null
+            return Router(routes.first()).apply { stack = routes }
+        }
+    }
 }

@@ -67,13 +67,44 @@ class RouterTest {
     }
 
     @Test
-    fun `picking a printer opens review with the queue directly behind it`() {
+    fun `Back from review returns to the printer list it came from`() {
         val r = Router(Route.Queue)
         r.push(Route.Release)
         r.reviewSelectedPrinter()
         assertEquals(Route.Confirm, r.current)
-        assertEquals(listOf(Route.Queue), r.trail())
+        assertEquals(listOf(Route.Queue, Route.Release), r.trail())
+        assertEquals(Route.Release, r.pop())
         assertEquals(Route.Queue, r.pop())
+    }
+
+    @Test
+    fun `changing the printer from review does not grow the stack`() {
+        val r = Router(Route.Queue)
+        r.push(Route.Release)
+        r.reviewSelectedPrinter()
+        r.push(Route.Release)
+        r.reviewSelectedPrinter()
+        assertEquals(listOf(Route.Queue, Route.Release, Route.Confirm), r.frames)
+    }
+
+    @Test
+    fun `a restored stack keeps its order and ignores unknown ids`() {
+        val r = Router.restored(listOf("queue", "gone", "account", "diagnostics"))
+        assertEquals(listOf(Route.Queue, Route.Account, Route.Diagnostics), r?.frames)
+        assertNull(Router.restored(listOf("gone")))
+        assertNull(Router.restored(emptyList()))
+    }
+
+    @Test
+    fun `cutAt drops a lost frame and everything above it but never the root`() {
+        val r = Router(Route.Queue)
+        r.push(Route.Release)
+        r.push(Route.Confirm)
+        r.push(Route.Help)
+        r.cutAt { it == Route.Confirm }
+        assertEquals(listOf(Route.Queue, Route.Release), r.frames)
+        r.cutAt { true }
+        assertEquals(listOf(Route.Queue), r.frames)
     }
 
     @Test
@@ -109,7 +140,8 @@ class RouterTest {
     @Test
     fun `route ids are the prototype's own and stay resolvable`() {
         // Upload is an operation on the queue and must not remain a navigable destination.
-        assertEquals(18, Route.entries.size)
+        assertEquals(19, Route.entries.size)
+        assertEquals(Route.Appearance, Route.of("appearance"))
         assertEquals(Route.ReleasedJobs, Route.of("released-jobs"))
         assertEquals(Route.Statement, Route.of("statement"))
         assertNull(Route.of("printer-jobs"))

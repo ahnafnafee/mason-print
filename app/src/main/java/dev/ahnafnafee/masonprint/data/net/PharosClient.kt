@@ -25,11 +25,13 @@ import dev.ahnafnafee.masonprint.data.model.toJsonObjects
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -65,14 +67,24 @@ class PharosClient(
     @Volatile var credentials: Credentials? = null
     @Volatile var apiVersion: String? = null
     private val notifications by lazy { PharosNotifications(http) }
-    private val deleteHttp by lazy {
-        // A one-shot cancel cannot recover from a stale pooled socket. Start it on a fresh connection.
+
+    /**
+     * For every call that changes server state. Bodies sent through it are one-shot: a replayed
+     * release reports "failed" for a job that printed. A one-shot request cannot recover from a
+     * stale pooled socket, so each one starts on a fresh connection.
+     */
+    private val mutatingHttp by lazy {
         http.newBuilder()
             .connectionPool(ConnectionPool(0, 1, TimeUnit.MINUTES))
             .retryOnConnectionFailure(false)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
+    }
+
+    /** Document download: limited by a stall, never by total size. */
+    private val contentHttp by lazy {
+        http.newBuilder().callTimeout(0, TimeUnit.SECONDS).build()
     }
 
     suspend fun watchQueueChanges(target: PharosTarget, onChanged: suspend () -> Unit) {
@@ -94,8 +106,9 @@ class PharosClient(
             is ApiResult.Ok -> {
                 val body = r.body.orEmpty()
                 // Two independent signs that this is Pharos behind the hostname: the version
-                // header on any response, or a settings document that mentions its own sections.
-                val versioned = apiVersion != null || target.headerApiVersion != null
+                // header on a response from this target, or a settings document that mentions its
+                // own sections. Not the client-wide version: a portal can answer after a real server.
+                val versioned = target.headerApiVersion != null
                 val documentish = body.contains("PrintCenter") || body.contains("ServerVersion") ||
                     body.contains("\"Version\"")
                 if (!versioned && !documentish) {
@@ -139,7 +152,9 @@ class PharosClient(
         return execute(target, url, auth = false).let { r ->
             when (r) {
                 is ApiResult.Err -> r
-                is ApiResult.Ok -> ApiResult.Ok(parseJsStringMap(r.body.orEmpty()), r.status, r.body)
+                // A script, not JSON, so markup is the only thing that can be ruled out.
+                is ApiResult.Ok -> if (r.body.orEmpty().trimStart().startsWith("<")) r.malformed()
+                else ApiResult.Ok(parseJsStringMap(r.body.orEmpty()), r.status, r.body)
             }
         }
     }
@@ -223,7 +238,8 @@ class PharosClient(
      * cleared by the caller no matter what this returns.
      */
     suspend fun logout(target: PharosTarget) {
-        runCatching { execute(target, target.apiPath("logout"), auth = true) }
+        // `execute` already turns every transport failure into an ApiResult.Err.
+        execute(target, target.apiPath("logout"), auth = true)
     }
 
     // ---------------------------------------------------------------- jobs
@@ -235,15 +251,9 @@ class PharosClient(
     suspend fun printJobs(target: PharosTarget, skip: Int, pageSize: Int = JOB_PAGE_SIZE): ApiResult<Page<PrintJob>> {
         val user = target.userUri ?: return ApiResult.Err(PharosFailure.NotFound("{UserUri} not yet known. Sign in first"))
         val url = jobsUrl(user, skip, pageSize)
-        return execute(target, url).let { r ->
-            when (r) {
-                is ApiResult.Err -> r
-                is ApiResult.Ok -> {
-                    val obj = runCatching { r.body.orEmpty().toJsonObject() }.getOrNull()
-                        ?: return ApiResult.Err(PharosFailure.Server(PharosError.from(r.status, r.body.orEmpty())))
-                    ApiResult.Ok(Page.from(obj, PrintJob::from), r.status, r.body)
-                }
-            }
+        return when (val r = execute(target, url)) {
+            is ApiResult.Err -> r
+            is ApiResult.Ok -> r.parsed { Page.from(it, PrintJob::from) }
         }
     }
 
@@ -251,13 +261,9 @@ class PharosClient(
     suspend fun nextPage(target: PharosTarget, page: Page<*>): ApiResult<Page<PrintJob>> {
         val url = target.resolve(page.absoluteNextPage)
             ?: return ApiResult.Err(PharosFailure.NotFound(page.absoluteNextPage ?: "no NextPageLink"))
-        return execute(target, url).let { r ->
-            when (r) {
-                is ApiResult.Err -> r
-                is ApiResult.Ok -> ApiResult.Ok(
-                    Page.from(r.body.orEmpty().toJsonObject(), PrintJob::from), r.status, r.body,
-                )
-            }
+        return when (val r = execute(target, url)) {
+            is ApiResult.Err -> r
+            is ApiResult.Ok -> r.parsed { Page.from(it, PrintJob::from) }
         }
     }
 
@@ -272,34 +278,45 @@ class PharosClient(
      * The body streams from a `FileDescriptor`, never a `ByteArray`: the stock app read the whole
      * document into a `byte[]` (`UploadDocument(byte[] fileContent, …)`), so a 45 MB scan cost
      * 45 MB of heap plus a base64 copy in the log, and OOM-killed the app on cheap phones.
+     *
+     * [onProgress] receives `1f` exactly once, when the whole request has been handed to the
+     * network. From then on the document may already be in the queue, and a timeout is reported
+     * with `writePhase = false`. [onProgress] stays last so callers can pass it as a trailing lambda.
      */
     suspend fun upload(
         target: PharosTarget,
         source: UploadSource,
         metaDataJson: String,
+        onHeartbeat: (bytesSent: Long) -> Unit = {},
         onProgress: (fraction: Float) -> Unit,
     ): ApiResult<UploadOutcome> {
         val user = target.userUri ?: return ApiResult.Err(PharosFailure.NotFound("{UserUri} not yet known. Sign in first"))
-        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-            .addPart(
-                Headers.headersOf("Content-Disposition", "form-data; name=\"MetaData\""),
-                metaDataJson.toRequestBody("application/json; charset=utf-8".toMediaType()),
-            )
-            .addPart(
-                Headers.headersOf(
-                    "Content-Disposition",
-                    "form-data; name=\"Content\"; filename=\"${source.fileName.replace("\"", "")}\"",
-                ),
-                source.toRequestBody(onProgress),
-            )
-            .build()
-        return when (val r = execute(target, uploadUrl(user), method = "POST", body = body, upload = true)) {
-            is ApiResult.Err -> r
-            is ApiResult.Ok -> ApiResult.Ok(
-                UploadOutcome(r.status, r.value.firstOrNull { it.first.equals("Location", true) }?.second),
-                r.status,
-                r.body,
-            )
+        val bodySent = AtomicBoolean(false)
+        // The file's own 1f comes before the closing boundary, so wait for the whole body instead.
+        val content = source.toRequestBody(onHeartbeat) { fraction -> if (fraction < 1f) onProgress(fraction) }
+        val body = uploadMultipart(source.fileName, metaDataJson, content).singleAttempt {
+            bodySent.set(true)
+            onProgress(1f)
+        }
+        return when (val r = execute(target, uploadUrl(user), method = "POST", body = body, bodySent = bodySent)) {
+            is ApiResult.Err -> {
+                val error = (r.failure as? PharosFailure.Server)?.error
+                if (error?.status in 300..399 && error?.userText("").isNullOrBlank()) {
+                    ApiResult.Err(PharosFailure.NotAPharosServer("The upload was redirected (HTTP ${error?.status})"), r.body)
+                } else r
+            }
+            is ApiResult.Ok -> {
+                val location = r.value.firstOrNull { it.first.equals("Location", true) }?.second
+                // A bare 200 with a web page is a captive portal, not an accepted document.
+                if (r.status == 201 || location != null || jsonRoot(r.body) != null) {
+                    ApiResult.Ok(UploadOutcome(r.status, location), r.status, r.body)
+                } else {
+                    ApiResult.Err(
+                        PharosFailure.NotAPharosServer("The upload answered HTTP ${r.status} without a job location"),
+                        r.body,
+                    )
+                }
+            }
         }
     }
 
@@ -311,9 +328,13 @@ class PharosClient(
      */
     suspend fun cost(target: PharosTarget, bodyJson: String): ApiResult<CostEstimate> {
         val url = target.apiPath("printjobs", "cost")
-        return when (val r = execute(target, url, method = "POST", body = bodyJson.toRequestBody(JSON))) {
+        // Pricing changes nothing on the server, so OkHttp may retry it like a read.
+        return when (
+            val r = execute(target, url, method = "POST", body = bodyJson.toRequestBody(JSON), idempotent = true)
+        ) {
             is ApiResult.Err -> r
-            is ApiResult.Ok -> ApiResult.Ok(CostEstimate.from(r.body.orEmpty()), r.status, r.body)
+            is ApiResult.Ok -> if (jsonRoot(r.body) == null) r.malformed()
+            else ApiResult.Ok(CostEstimate.from(r.body.orEmpty()), r.status, r.body)
         }
     }
 
@@ -335,12 +356,16 @@ class PharosClient(
         bodyJson: String,
         method: String = "POST",
     ): ApiResult<dev.ahnafnafee.masonprint.data.model.JobOperationResult> =
-        when (val r = execute(target, url, method = method,
-            body = bodyJson.toRequestBody(JSON).let { if (method == "DELETE") it.singleAttempt() else it })) {
+        when (val r = execute(target, url, method = method, body = bodyJson.toRequestBody(JSON).singleAttempt())) {
             is ApiResult.Err -> r
-            is ApiResult.Ok -> ApiResult.Ok(
-                dev.ahnafnafee.masonprint.data.model.JobOperationResult.from(r.body), r.status, r.body,
-            )
+            is ApiResult.Ok -> {
+                // An unreadable body parses to "no failures", which would read as a job that printed.
+                val emptyAllowed = method != "POST" && r.body.isNullOrBlank()
+                if (jsonRoot(r.body) == null && !emptyAllowed) r.malformed()
+                else ApiResult.Ok(
+                    dev.ahnafnafee.masonprint.data.model.JobOperationResult.from(r.body), r.status, r.body,
+                )
+            }
         }
 
     // ---------------------------------------------------------------- devices
@@ -350,13 +375,9 @@ class PharosClient(
             .addQueryParameter("Skip", skip.toString())
             .addQueryParameter("PageSize", pageSize.toString())
             .build()
-        return execute(target, url).let { r ->
-            when (r) {
-                is ApiResult.Err -> r
-                is ApiResult.Ok -> ApiResult.Ok(
-                    Page.from(r.body.orEmpty().toJsonObject(), Device::from), r.status, r.body,
-                )
-            }
+        return when (val r = execute(target, url)) {
+            is ApiResult.Err -> r
+            is ApiResult.Ok -> r.parsed { Page.from(it, Device::from) }
         }
     }
 
@@ -370,13 +391,9 @@ class PharosClient(
      */
     suspend fun deviceById(target: PharosTarget, id: String): ApiResult<Device> {
         val url = target.apiPath("devices", id)
-        return execute(target, url).let { r ->
-            when (r) {
-                is ApiResult.Err -> r
-                is ApiResult.Ok -> ApiResult.Ok(
-                    Device.from(r.body.orEmpty().toJsonObject()), r.status, r.body,
-                )
-            }
+        return when (val r = execute(target, url)) {
+            is ApiResult.Err -> r
+            is ApiResult.Ok -> r.parsed { Device.from(it) }
         }
     }
 
@@ -402,17 +419,17 @@ class PharosClient(
             ?.build()
             ?: target.userUri?.newBuilder()?.addPathSegment("balance")?.addQueryParameter("includeZero", "true")?.build()
 
+        var unreadable: ApiResult.Err? = null
         for (url in listOfNotNull(primary, fallback)) {
             when (val r = execute(target, url)) {
-                is ApiResult.Ok -> {
-                    val obj = runCatching { r.body.orEmpty().toJsonObject() }.getOrNull() ?: continue
-                    val balance = UserBalance.from(obj)
-                    if (!balance.isEmpty) return ApiResult.Ok(balance, r.status, r.body)
+                is ApiResult.Ok -> when (val balance = r.parsed { UserBalance.from(it) }) {
+                    is ApiResult.Ok -> if (!balance.value.isEmpty) return balance
+                    is ApiResult.Err -> unreadable = balance
                 }
                 is ApiResult.Err -> if (url == fallback) return r
             }
         }
-        return ApiResult.Ok(UserBalance(null, emptyList()), 200)
+        return unreadable ?: ApiResult.Ok(UserBalance(null, emptyList()), 200)
     }
 
     /**
@@ -430,13 +447,9 @@ class PharosClient(
             .addQueryParameter("PageSize", pageSize.toString())
             .apply { if (newestFirst) addQueryParameter("OrderByDesc", "Time") }
             .build()
-        return execute(target, url).let { r ->
-            when (r) {
-                is ApiResult.Err -> r
-                is ApiResult.Ok -> ApiResult.Ok(
-                    Page.from(r.body.orEmpty().toJsonObject(), Transaction::from), r.status, r.body,
-                )
-            }
+        return when (val r = execute(target, url)) {
+            is ApiResult.Err -> r
+            is ApiResult.Ok -> r.parsed { Page.from(it, Transaction::from) }
         }
     }
 
@@ -465,15 +478,12 @@ class PharosClient(
         return when (val r = execute(target, builder.build())) {
             is ApiResult.Err -> r
             is ApiResult.Ok -> {
-                val text = r.body.orEmpty()
-                val items = runCatching {
-                    when (val root = PharosJson.parseToJsonElement(text)) {
-                        is JsonArray -> root.mapNotNull { it as? JsonObject }
-                        is JsonObject -> root.objects("Items").ifEmpty { root.objectsNested("CostCenters") }
-                        else -> emptyList()
-                    }
-                }.getOrDefault(emptyList()).map(CostCenter::from)
-                ApiResult.Ok(items, r.status, r.body)
+                val items = when (val root = jsonRoot(r.body)) {
+                    is JsonArray -> root.mapNotNull { it as? JsonObject }
+                    is JsonObject -> root.objects("Items").ifEmpty { root.objectsNested("CostCenters") }
+                    else -> return r.malformed()
+                }
+                ApiResult.Ok(items.map(CostCenter::from), r.status, r.body)
             }
         }
     }
@@ -489,8 +499,11 @@ class PharosClient(
         val get = user.newBuilder().addPathSegments("balance/gateway").build()
         val post = user.newBuilder().addPathSegments("balance/gateway")
             .apply { if (!amount.isNullOrBlank()) addQueryParameter("amount", amount) }.build()
-        return when (val r = execute(target, if (amount.isNullOrBlank()) get else post,
-            method = if (amount.isNullOrBlank()) "GET" else "POST")) {
+        val isPost = !amount.isNullOrBlank()
+        return when (val r = execute(target, if (isPost) post else get,
+            method = if (isPost) "POST" else "GET",
+            // OkHttp refuses to build a POST without a body, even an empty one.
+            body = if (isPost) ByteArray(0).toRequestBody(null).singleAttempt() else null)) {
             is ApiResult.Err -> r
             is ApiResult.Ok -> ApiResult.Ok(r.body.orEmpty(), r.status, r.body)
         }
@@ -519,26 +532,30 @@ class PharosClient(
             builder.header("X-Authorization", it)
         }
         return try {
-            http.await(builder.build()).use { response ->
-                if (response.code !in 200..299) {
-                    val text = runCatching { response.body.string() }.getOrNull().orEmpty()
-                    ApiResult.Err(
-                        classify(
-                            response.code,
+            // `use` must run even when the caller is cancelled, and never close a socket on Main.
+            withContext(Dispatchers.IO) {
+                contentHttp.await(builder.build()).use { response ->
+                    if (response.code !in 200..299) {
+                        val text = response.body.string()
+                        ApiResult.Err(
+                            classify(
+                                response.code,
+                                text,
+                                url,
+                                expectedRoute = true,
+                                hadCredentials = credentials != null,
+                            ),
                             text,
-                            url,
-                            expectedRoute = true,
-                            hadCredentials = credentials != null,
-                        ),
-                        text,
-                    )
-                } else {
-                    withContext(Dispatchers.IO) {
+                        )
+                    } else if (response.body.contentType()?.subtype.equals("html", ignoreCase = true)) {
+                        // The caller caches this file as the document, so a login page must not reach it.
+                        ApiResult.Err(PharosFailure.NotAPharosServer("A web page came back instead of the document"))
+                    } else {
                         response.body.byteStream().use { input ->
                             dest.outputStream().use { output -> input.copyTo(output) }
                         }
+                        ApiResult.Ok(dest, response.code, null)
                     }
-                    ApiResult.Ok(dest, response.code, null)
                 }
             }
         } catch (e: CancellationException) {
@@ -550,22 +567,49 @@ class PharosClient(
 
     // ---------------------------------------------------------------- plumbing
 
+    /** A 2xx whose body is not what this endpoint returns: a captive portal or a proxy error page. */
+    private fun ApiResult.Ok<*>.malformed(): ApiResult.Err =
+        ApiResult.Err(PharosFailure.Server(PharosError.from(status, body.orEmpty())), body)
+
+    private inline fun <T> ApiResult.Ok<List<Pair<String, String>>>.parsed(build: (JsonObject) -> T): ApiResult<T> =
+        try {
+            ApiResult.Ok(build(body.orEmpty().toJsonObject()), status, body)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            malformed()
+        }
+
+    /** The object or array in [body], or null. The lenient parser reads a bare word as a string. */
+    private fun jsonRoot(body: String?): JsonElement? =
+        runCatching { PharosJson.parseToJsonElement(body.orEmpty()) }.getOrNull()
+            ?.takeIf { it is JsonObject || it is JsonArray }
+
+    /**
+     * [bodySent] marks an upload, and flips once the whole body has left. Anything else that is not
+     * a read goes out on [mutatingHttp] unless the caller says it is [idempotent].
+     */
     private suspend fun execute(
         target: PharosTarget,
         url: HttpUrl,
         method: String = "GET",
         body: RequestBody? = null,
         auth: Boolean = true,
-        upload: Boolean = false,
+        bodySent: AtomicBoolean? = null,
+        idempotent: Boolean = false,
     ): ApiResult<List<Pair<String, String>>> {
         val raw = try {
             executeRaw(
-                client = when { upload -> uploadHttp; method == "DELETE" -> deleteHttp; else -> http },
+                client = when {
+                    bodySent != null -> uploadHttp
+                    method != "GET" && !idempotent -> mutatingHttp
+                    else -> http
+                },
                 url = url,
                 method = method,
                 body = body,
                 authHeader = if (auth) credentials?.headerValue else null,
-                upload = upload,
+                bodySent = bodySent,
             )
         } catch (e: PharosTransportException) {
             return ApiResult.Err(e.failure)
@@ -595,26 +639,35 @@ class PharosClient(
         method: String,
         body: RequestBody?,
         authHeader: String?,
-        upload: Boolean,
+        bodySent: AtomicBoolean?,
     ): RawResponse = try {
-        val builder = Request.Builder().url(url)
-        if (authHeader != null) {
-            builder.header("Authorization", authHeader)
-            builder.header("X-Authorization", authHeader)
+        // All of it on IO: `use` must run even when the caller is cancelled as the response lands,
+        // and closing a response can read from the socket.
+        withContext(Dispatchers.IO) {
+            val builder = Request.Builder().url(url)
+            if (authHeader != null) {
+                builder.header("Authorization", authHeader)
+                builder.header("X-Authorization", authHeader)
+            }
+            builder.method(method, body)
+            client.await(builder.build()).use { response ->
+                val text = if (method == "HEAD") null else try {
+                    response.body.string()
+                } catch (e: IOException) {
+                    // The status line already says the upload was accepted; do not report it as lost.
+                    if (bodySent != null && response.code in 200..299) null else throw e
+                }
+                RawResponse(
+                    status = response.code,
+                    body = text,
+                    headers = response.headers.map { (k, v) -> k to v },
+                )
+            }
         }
-        builder.method(method, body)
-        val response = client.await(builder.build())
-        withContext(Dispatchers.IO) { response.use {
-            RawResponse(
-                status = it.code,
-                body = if (method == "HEAD") null else runCatching { it.body.string() }.getOrNull(),
-                headers = it.headers.map { (k, v) -> k to v },
-            )
-        } }
     } catch (e: CancellationException) {
         throw e
     } catch (e: IOException) {
-        throw e.toPharosFailureException(upload)
+        throw e.toPharosFailureException(upload = bodySent != null && !bodySent.get())
     }
 
     private fun classify(
@@ -700,34 +753,64 @@ fun IOException.toPharosFailureException(upload: Boolean): PharosTransportExcept
 
 private val JSON = "application/json".toMediaType()
 
-/** Disallow response-driven retries (including 503 Retry-After: 0) as well as transport retries. */
-private fun RequestBody.singleAttempt(): RequestBody = object : RequestBody() {
+/** The two-part upload body, split out so a test can pin its exact bytes. */
+internal fun uploadMultipart(fileName: String, metaDataJson: String, content: RequestBody): MultipartBody =
+    MultipartBody.Builder().setType(MultipartBody.FORM)
+        .addPart(
+            Headers.headersOf("Content-Disposition", "form-data; name=\"MetaData\""),
+            metaDataJson.toRequestBody("application/json; charset=utf-8".toMediaType()),
+        )
+        .addPart(contentDisposition(fileName.replace("\"", "")), content)
+        .build()
+
+/** Plain ASCII names keep the header GMU is known to accept; `headersOf` throws on anything else. */
+private fun contentDisposition(name: String): Headers =
+    if (name.all { it in ' '..'~' || it == '\t' }) {
+        Headers.headersOf("Content-Disposition", "form-data; name=\"Content\"; filename=\"$name\"")
+    } else {
+        // Sent as UTF-8, as a browser does. Nothing is validated here, so drop control characters.
+        val safe = name.filterNot { it.isISOControl() }
+        Headers.Builder()
+            .addUnsafeNonAscii("Content-Disposition", "form-data; name=\"Content\"; filename=\"$safe\"")
+            .build()
+    }
+
+/**
+ * Disallow response-driven retries (including 503 Retry-After: 0) as well as transport retries.
+ * [onWritten] runs once every byte has been flushed to the socket.
+ */
+private fun RequestBody.singleAttempt(onWritten: (() -> Unit)? = null): RequestBody = object : RequestBody() {
     override fun contentType() = this@singleAttempt.contentType()
     override fun contentLength() = this@singleAttempt.contentLength()
     override fun isOneShot() = true
-    override fun writeTo(sink: BufferedSink) = this@singleAttempt.writeTo(sink)
+    override fun writeTo(sink: BufferedSink) {
+        this@singleAttempt.writeTo(sink)
+        if (onWritten != null) {
+            sink.flush()
+            onWritten()
+        }
+    }
 }
 
-/** OkHttp call as a cancellable continuation — a cancelled upload must stop burning radio time. */
+/**
+ * OkHttp call as a cancellable continuation — a cancelled upload must stop burning radio time.
+ *
+ * Never test `call.isCanceled()` here: OkHttp implements `callTimeout` by cancelling the call
+ * itself, so that test swallows every timeout and the caller waits forever.
+ */
 private suspend fun OkHttpClient.await(request: Request): Response =
     suspendCancellableCoroutine { cont ->
         val call = newCall(request)
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (cont.isCancelled || call.isCanceled()) return
-                cont.resumeWith(Result.failure(e))
+                if (cont.isActive) cont.resumeWith(Result.failure(e))
             }
 
             override fun onResponse(call: Call, response: Response) {
-                // `resumeWith` is the non-internal way to settle a continuation from a callback;
-                // if the caller already went away, the response body has to be closed here or the
+                // If the caller already went away, the response body has to be closed here or the
                 // connection is held until the idle timeout.
-                if (cont.isCancelled || call.isCanceled()) {
-                    response.close()
-                    return
-                }
-                cont.resumeWith(Result.success(response))
+                cont.resume(response) { _, late, _ -> late.close() }
             }
         })
     }

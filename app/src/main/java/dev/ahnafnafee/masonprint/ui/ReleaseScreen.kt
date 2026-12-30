@@ -20,9 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,46 +29,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Backspace
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Help
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Inbox
-import androidx.compose.material.icons.filled.MonochromePhotos
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -82,11 +61,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,24 +77,34 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.ahnafnafee.masonprint.core.AppState
 import dev.ahnafnafee.masonprint.core.CostPreview
-import dev.ahnafnafee.masonprint.core.FinishingEdits
+import dev.ahnafnafee.masonprint.core.QueueCheck
 import dev.ahnafnafee.masonprint.core.ReleaseOutcome
+import dev.ahnafnafee.masonprint.core.ReleaseRecord
 import dev.ahnafnafee.masonprint.core.Session
 import dev.ahnafnafee.masonprint.core.deviceTokenFromQr
+import dev.ahnafnafee.masonprint.core.releaseMayHaveLanded
 import dev.ahnafnafee.masonprint.data.model.Device
 import dev.ahnafnafee.masonprint.data.net.PharosFailure
+import dev.ahnafnafee.masonprint.ui.icons.Lucide
 import dev.ahnafnafee.masonprint.ui.theme.LocalMasonType
 import dev.ahnafnafee.masonprint.ui.theme.currentMasonColors
+import kotlinx.coroutines.flow.first
 
 /**
  * The release flow, redesigned: §3.7 (which printer), §3.8 (the last look before money moves),
@@ -184,7 +175,7 @@ private fun ReleaseTopBar(title: String, onBack: (() -> Unit)?) {
         navigationIcon = {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Icon(Lucide.ArrowLeft, contentDescription = "Back")
                 }
             }
         },
@@ -197,7 +188,7 @@ private fun FailureNote(failure: PharosFailure, onDismiss: () -> Unit) {
     NoteCard(
         title = failure.headline(),
         body = failure.detailLine() ?: "No detail from the server.",
-        icon = Icons.Filled.Error,
+        icon = Lucide.CircleAlert,
         tone = MasonTone.Error,
         action = { TextButton(onClick = onDismiss) { Text("Dismiss") } },
     )
@@ -221,14 +212,18 @@ fun ReleaseScreen(
         var code by rememberSaveable { mutableStateOf("") }
         var notFound by rememberSaveable { mutableStateOf<String?>(null) }
 
-        // Cache-then-network. The cached list paints immediately (Session seeds it at boot) and this
-        // refresh corrects it — picking up stations added since, and completing any cache written
-        // before device paging fetched every page. Guarding on `isEmpty` would pin the first cache
-        // forever, which is how a stale printer list outlives the printer.
+        // The saved list paints at once; Session reads it again only when it is old.
+        var asked by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             session.loadDevices()
+            asked = true
         }
-        LaunchedEffect(code, pasted) { notFound = null }
+        DisposableEffect(Unit) { onDispose { session.dismissCodeFailure() } }
+        val clearMiss: () -> Unit = {
+            notFound = null
+            session.dismissCodeFailure()
+        }
+        val listState = rememberLazyListState()
 
         val cameraTab = state.capabilities?.qrReleaseEnabled ?: false
         val tabs = buildList {
@@ -240,11 +235,18 @@ fun ReleaseScreen(
 
         val pick: (Device) -> Unit = { device ->
             session.selectDevice(device)
-            if (state.chosen.any { it.pending }) {
-                router.reviewSelectedPrinter()
-            } else {
-                router.reset(Route.Queue)
-                session.notify("Printer selected. Select the documents you want to print.")
+            // With one document waiting there is nothing to ask. Confirm still names it.
+            val only = state.pendingJobs(false).singleOrNull()?.takeIf { state.nextJobsPage == null }
+            when {
+                state.chosen.any { it.pending } -> router.reviewSelectedPrinter()
+                only != null -> {
+                    session.setSelection(setOf(only.location))
+                    router.reviewSelectedPrinter()
+                }
+                else -> {
+                    router.reset(Route.Queue)
+                    session.notify("Printer selected. Select the documents you want to print.")
+                }
             }
         }
         // The pickup both code paths share. `Device.matchesToken` accepts a bare Location, a
@@ -253,6 +255,32 @@ fun ReleaseScreen(
         val findToken: (String) -> Device? = { token ->
             val t = token.trim()
             if (t.isEmpty()) null else state.devices.firstOrNull { it.matchesToken(t) }
+        }
+        // The spellings are tried in order; a miss reports the first.
+        val tryCode: (List<String>) -> Unit = { spellings ->
+            clearMiss()
+            val hit = spellings.firstNotNullOfOrNull(findToken)
+            if (hit != null) {
+                ReleaseHandoff.openedFromCode = true
+                pick(hit)
+            } else {
+                notFound = spellings.firstOrNull()
+            }
+        }
+        val lookup: @Composable () -> Unit = {
+            if (notFound != null || state.codeFailure != null || state.resolvingCode) {
+                CodeLookupCard(
+                    code = notFound,
+                    listLoaded = state.devices.isNotEmpty(),
+                    looking = state.resolvingCode,
+                    failure = state.codeFailure,
+                    onAskServer = { session.resolveDeviceToken(it) },
+                    onList = {
+                        clearMiss()
+                        mode = "printers"
+                    },
+                )
+            }
         }
 
         /*
@@ -309,37 +337,19 @@ fun ReleaseScreen(
             shownDevices.filterNot { it in favourites || it in recent }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(bar),
-            contentPadding = MasonScreenPadding,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (state.chosen.isNotEmpty()) {
-                item(key = "intro") {
-                    val count = state.chosen.size
-                    Text(
-                        "$count ${jobWord(count)} selected",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            item(key = "tabs") {
-                TabRow(selectedTabIndex = tabs.indexOfFirst { it.first == effectiveMode }.coerceAtLeast(0)) {
-                    tabs.forEach { (id, label) ->
-                        Tab(selected = effectiveMode == id, onClick = { mode = id }, text = { Text(label) })
-                    }
-                }
-            }
-
-            state.failure?.let { failure ->
-                item(key = "failure") { FailureNote(failure, onDismiss = session::dismissFailure) }
-            }
-
-            when (effectiveMode) {
-                "printers" -> printersTab(
+        if (effectiveMode == "printers") {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().padding(bar),
+                contentPadding = MasonScreenPadding,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item(key = "header") { PickerHeader(state.chosen.size, tabs, effectiveMode) { mode = it } }
+                // A printer link opened from outside can fail while this tab is showing.
+                if (state.codeFailure != null || state.resolvingCode) item(key = "lookup") { lookup() }
+                printersTab(
                     state = state,
+                    loading = state.loadingDevices || !asked,
                     query = query,
                     onQuery = { query = it },
                     building = building,
@@ -356,79 +366,74 @@ fun ReleaseScreen(
                         pick(it)
                     },
                     onToggleFavourite = session::toggleFavouriteDevice,
-                    onReload = session::loadDevices,
+                    onReload = { session.loadDevices(force = true) },
                 )
-
-                // Both tabs emit a run of siblings written for a ColumnScope, so each gets a real
-                // Column inside its item. A lazy item is one slot: without this the children are
-                // measured as a stack and the keypad stretches into ovals.
-                "qr" -> item(key = "qr") {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ScanTab(
-                    pasted = pasted,
-                    onPasted = { pasted = it },
-                    onFind = { token ->
-                        val hit = findToken(token)
-                        if (hit != null) {
-                            ReleaseHandoff.openedFromCode = true
-                            pick(hit)
-                        } else {
-                            notFound = token.trim()
-                        }
-                    },
-                    // A scanned sticker is matched locally first, exactly like a pasted one: the
-                    // sticker carries the device id, the device list is already on the phone, and
-                    // going through Confirm rather than straight to release is the one place this
-                    // clone deliberately declines to follow the vendor. In the stock app a scan
-                    // calls `POST /printjobs/release` for the oldest held job with no look at the
-                    // queue first (docs/FINDINGS.md §8.5) — which spends money on a mis-scan.
-                    // Asking the server is still one tap away in the card below.
-                    onScan = { raw ->
-                        val token = deviceTokenFromQr(raw)
-                        if (token == null) {
-                            notFound = raw.trim()
-                        } else {
-                            val hit = findToken(token) ?: findToken(raw)
-                            if (hit != null) {
-                                ReleaseHandoff.openedFromCode = true
-                                pick(hit)
-                            } else {
-                                notFound = token
-                            }
-                        }
-                    },
-                    onList = { mode = "printers" },
-                    onAskServer = { session.resolveDeviceToken(it) },
-                    notFound = notFound,
-                    onClearNotFound = { notFound = null },
-                    )
-                    }
-                }
-
-                else -> item(key = "keypad") {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        TypeCodeTab(
-                            code = code,
-                            onCode = { code = it },
-                            onFind = {
-                                val hit = findToken(code)
-                                if (hit != null) {
-                                    ReleaseHandoff.openedFromCode = true
-                                    pick(hit)
-                                } else {
-                                    notFound = code
-                                }
-                            },
-                            onList = { mode = "printers" },
-                            onAskServer = { session.resolveDeviceToken(it) },
-                            notFound = notFound,
-                            onClearNotFound = { notFound = null },
-                        )
-                    }
-                }
+                item(key = "spacer") { Spacer(Modifier.height(MasonScrollSpacer)) }
             }
+        } else {
+            // Not a lazy list: scrolling the camera out of one would shut it down.
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(bar)
+                    .verticalScroll(rememberScrollState())
+                    .padding(MasonScreenPadding),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PickerHeader(state.chosen.size, tabs, effectiveMode) { mode = it }
+                if (effectiveMode == "qr") {
+                    ScanTab(
+                        pasted = pasted,
+                        onPasted = {
+                            pasted = it
+                            clearMiss()
+                        },
+                        onFind = { tryCode(listOf(it.trim())) },
+                        // A scanned sticker is matched locally first, exactly like a pasted one: the
+                        // sticker carries the device id, the device list is already on the phone, and
+                        // going through Confirm rather than straight to release is the one place this
+                        // clone deliberately declines to follow the vendor. In the stock app a scan
+                        // calls `POST /printjobs/release` for the oldest held job with no look at the
+                        // queue first (docs/FINDINGS.md §8.5) — which spends money on a mis-scan.
+                        // Asking the server is still one tap away in the card below.
+                        onScan = { raw -> tryCode(listOfNotNull(deviceTokenFromQr(raw), raw.trim())) },
+                        lookup = lookup,
+                    )
+                } else {
+                    TypeCodeTab(
+                        code = code,
+                        onCode = {
+                            code = it
+                            if (it.length == 4) tryCode(listOf(it)) else clearMiss()
+                        },
+                        onFind = { tryCode(listOf(code)) },
+                        onList = {
+                            clearMiss()
+                            mode = "printers"
+                        },
+                        lookup = lookup,
+                    )
+                }
+                Spacer(Modifier.height(MasonScrollSpacer))
+            }
+        }
+    }
+}
 
-            item(key = "spacer") { Spacer(Modifier.height(MasonScrollSpacer)) }
+@Composable
+private fun PickerHeader(selected: Int, tabs: List<Pair<String, String>>, mode: String, onMode: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (selected > 0) {
+            Text(
+                "$selected ${jobWord(selected)} selected",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TabRow(selectedTabIndex = tabs.indexOfFirst { it.first == mode }.coerceAtLeast(0)) {
+            tabs.forEach { (id, label) ->
+                Tab(selected = mode == id, onClick = { onMode(id) }, text = { Text(label) })
+            }
         }
     }
 }
@@ -441,6 +446,7 @@ fun ReleaseScreen(
  */
 private fun LazyListScope.printersTab(
     state: AppState,
+    loading: Boolean,
     query: String,
     onQuery: (String) -> Unit,
     building: String?,
@@ -462,38 +468,91 @@ private fun LazyListScope.printersTab(
             onValueChange = onQuery,
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("Building, address or room", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            leadingIcon = { Icon(Lucide.Search, contentDescription = null) },
             singleLine = true,
             shape = RoundedCornerShape(28.dp),
         )
     }
 
+    val selected = state.selectedDevice
+    if (selected != null && query.isBlank()) {
+        item(key = "selected-label") { SectionLabel("Selected now") }
+        item(key = "selected") {
+            DeviceRow(
+                device = selected,
+                station = stations[selected] ?: stationOf(selected, state.host),
+                showBuilding = true,
+                selected = true,
+                last = selected.location == state.recentDevices.firstOrNull(),
+                favourite = selected.location in favouriteLocations,
+                onClick = { onPick(selected) },
+                onToggleFavourite = { onToggleFavourite(selected) },
+            )
+        }
+    }
+
+    val failure = state.devicesFailure
     if (state.devices.isEmpty()) {
         item(key = "devices-empty") {
-            if (state.busy != null) {
+            if (loading) {
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                    Modifier.fillMaxWidth().padding(vertical = 18.dp).announceChanges(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CircularProgressIndicator(Modifier.size(18.dp))
-                    Text(state.busy ?: "Loading printers", style = MaterialTheme.typography.bodyMedium)
+                    Text("Loading printers", style = MaterialTheme.typography.bodyMedium)
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     EmptyState(
-                        icon = Icons.Filled.Print,
-                        title = "No printers from this server",
-                        body = "The server returned no release stations. Try again, or type the code from " +
-                            "the panel screen. Both reach the same printers.",
+                        icon = Lucide.Printer,
+                        title = if (failure != null) "Could not load the printers" else "No printers from this server",
+                        body = failure?.shortReason()
+                            ?: ("The server returned no release stations. Try again, or type the code from " +
+                                "the panel screen. Both reach the same printers."),
+                        modifier = Modifier.announceChanges(),
                     )
-                    OutlinedButton(onClick = onReload, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onReload, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text("Try again")
                     }
                 }
             }
         }
         return
+    }
+
+    if (failure != null && !loading) {
+        item(key = "devices-failure") {
+            NoteCard(
+                title = "Could not update the printer list",
+                body = "${failure.shortReason()} You can still pick from the saved list.",
+                modifier = Modifier.announceChanges(),
+                icon = Lucide.TriangleAlert,
+                tone = MasonTone.Warn,
+                action = { TextButton(onClick = onReload) { Text("Try again") } },
+            )
+        }
+    }
+    item(key = "freshness") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    loading -> "Updating the printer list…"
+                    state.devicesLoadedAt > 0L ->
+                        "Printer list updated ${humanDuration(rememberNow() - state.devicesLoadedAt)} ago"
+                    else -> "Saved printer list"
+                },
+                modifier = Modifier.weight(1f).announceChanges(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = onReload,
+                enabled = !loading,
+                modifier = Modifier.semantics { if (loading) stateDescription = "Already updating" },
+            ) { Text("Refresh list") }
+        }
     }
 
     /*
@@ -508,7 +567,7 @@ private fun LazyListScope.printersTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedButton(onClick = onOpenFilter, modifier = Modifier.weight(1f)) {
-                ButtonGlyph(Icons.Filled.FilterList)
+                ButtonGlyph(Lucide.ListFilter)
                 Text(filterSummary(building, floor), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
             if (building != null || floor != null) {
@@ -520,8 +579,8 @@ private fun LazyListScope.printersTab(
     if (favourites.isEmpty() && recent.isEmpty() && rest.isEmpty()) {
         item(key = "no-match") {
             EmptyState(
-                icon = Icons.Filled.Search,
-                title = "No printer matches \"${query.trim()}\"",
+                icon = Lucide.Search,
+                title = if (query.isBlank()) "No printer matches this filter" else "No printer matches \"${query.trim()}\"",
                 body = "Try a building name, street address, room or printer model.",
             )
         }
@@ -537,6 +596,7 @@ private fun LazyListScope.printersTab(
                 showBuilding = true,
                 last = false,
                 favourite = true,
+                selected = d.location == selected?.location,
                 onClick = { onPick(d) },
                 onToggleFavourite = { onToggleFavourite(d) },
             )
@@ -550,6 +610,7 @@ private fun LazyListScope.printersTab(
                 station = stations.getValue(d),
                 showBuilding = true,
                 last = true,
+                selected = d.location == selected?.location,
                 favourite = d.location in favouriteLocations,
                 onClick = { onPick(d) },
                 onToggleFavourite = { onToggleFavourite(d) },
@@ -576,6 +637,7 @@ private fun LazyListScope.printersTab(
                                 device = d,
                                 station = stations.getValue(d),
                                 showBuilding = false,
+                                selected = d.location == selected?.location,
                                 last = false,
                                 favourite = d.location in favouriteLocations,
                                 onClick = { onPick(d) },
@@ -593,15 +655,17 @@ private fun DeviceRow(
     device: Device,
     station: Station,
     showBuilding: Boolean,
+    selected: Boolean,
     last: Boolean,
     favourite: Boolean,
     onClick: () -> Unit,
     onToggleFavourite: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth()
+            .clickable(onClickLabel = "Choose this printer", role = Role.Button, onClick = onClick),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column {
             if (showBuilding) {
@@ -612,7 +676,7 @@ private fun DeviceRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                RowAvatar(Icons.Filled.Print)
+                RowAvatar(Lucide.Printer)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(stationRoom(station) ?: device.label, style = MaterialTheme.typography.titleMedium)
                     if (stationRoom(station) != null) MonoDetail(device.label)
@@ -621,11 +685,12 @@ private fun DeviceRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (selected) FactChip(Lucide.CircleCheck, "Selected", tone = MasonTone.Money)
                         // Capability facts, not colour-coded status: what this machine can do.
-                        if (device.colorSupported) FactChip(Icons.Filled.Palette, "Colour")
-                        else FactChip(Icons.Filled.MonochromePhotos, "B&W only")
-                        if (device.duplexSupported) FactChip(Icons.Filled.Description, "Two-sided")
-                        if (last) FactChip(Icons.Filled.History, "Used before")
+                        if (device.colorSupported) FactChip(Lucide.Palette, "Colour")
+                        else FactChip(Lucide.Contrast, "B&W only")
+                        if (device.duplexSupported) FactChip(Lucide.FileText, "Two-sided")
+                        if (last) FactChip(Lucide.History, "Used before")
                     }
                 }
                 /*
@@ -635,7 +700,7 @@ private fun DeviceRow(
                  */
                 IconButton(onClick = onToggleFavourite) {
                     Icon(
-                        if (favourite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        if (favourite) Lucide.StarFilled else Lucide.Star,
                         contentDescription = if (favourite) {
                             "Remove ${device.label} from starred"
                         } else {
@@ -659,10 +724,7 @@ private fun ScanTab(
     onPasted: (String) -> Unit,
     onFind: (String) -> Unit,
     onScan: (String) -> Unit,
-    onList: () -> Unit,
-    onAskServer: (String) -> Unit,
-    notFound: String?,
-    onClearNotFound: () -> Unit,
+    lookup: @Composable () -> Unit,
 ) {
     // §3.7: the camera is the primary path here because the code on the panel is the only thing that
     // names the printer a student is standing next to, and GMU switches off the affordance the web
@@ -672,9 +734,7 @@ private fun ScanTab(
     PrinterCodeScanner(onScan = onScan, modifier = Modifier.padding(top = 2.dp))
     // Directly under the camera: below the manual field it sat off-screen, so a scan that matched
     // nothing looked like a scan that did nothing.
-    if (notFound != null) {
-        NotFoundCodeCard(code = notFound, onAskServer = onAskServer, onList = onClearNotFound.merge(onList))
-    }
+    lookup()
     Text(
         "Every printer has a square code on its label. Scanning it picks the printer so you do not " +
             "have to read a model number off the front of it.",
@@ -697,7 +757,8 @@ private fun ScanTab(
     Button(
         onClick = { onFind(pasted) },
         enabled = pasted.isNotBlank(),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .semantics { if (pasted.isBlank()) stateDescription = "Enter a code first" },
     ) { Text("Find this printer") }
 }
 
@@ -707,12 +768,10 @@ private fun TypeCodeTab(
     onCode: (String) -> Unit,
     onFind: () -> Unit,
     onList: () -> Unit,
-    onAskServer: (String) -> Unit,
-    notFound: String?,
-    onClearNotFound: () -> Unit,
+    lookup: @Composable () -> Unit,
 ) {
     Text(
-        "The station code is on the panel screen, under “Release code”. It is four digits.",
+        "The station code is on the panel screen, under “Release code”. The fourth digit starts the search.",
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -721,7 +780,10 @@ private fun TypeCodeTab(
     val spoken = if (code.isEmpty()) "Station code, nothing typed yet"
     else "Station code " + code.toCharArray().joinToString(" ")
     Surface(
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = spoken },
+        modifier = Modifier.fillMaxWidth().semantics {
+            contentDescription = spoken
+            liveRegion = LiveRegionMode.Polite
+        },
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
     ) {
@@ -736,6 +798,9 @@ private fun TypeCodeTab(
             modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
         )
     }
+
+    // Above the key pad: under it, a miss after the fourth digit would be off-screen.
+    lookup()
 
     val keys = listOf(
         listOf("1", "2", "3"),
@@ -758,7 +823,7 @@ private fun TypeCodeTab(
                         onClick = { onCode(code.dropLast(1)) },
                         enabled = code.isNotEmpty(),
                         modifier = Modifier.weight(1f).heightIn(min = KeypadKeyHeight),
-                    ) { Icon(Icons.Filled.Backspace, contentDescription = "Delete last digit") }
+                    ) { Icon(Lucide.Delete, contentDescription = "Delete last digit") }
 
                     // Spec §2.0.6: the key pad is a `FilledTonalButton` grid. A TextButton here
                     // reads as three unlabeled gaps, not as keys.
@@ -781,20 +846,43 @@ private fun TypeCodeTab(
     FilledTonalButton(
         onClick = onFind,
         enabled = code.length == 4,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .semantics { if (code.length < 4) stateDescription = "Enter all four digits first" },
     ) { Text("Find this printer", textAlign = TextAlign.Center) }
     TextButton(onClick = onList, modifier = Modifier.fillMaxWidth()) {
         Text("Or pick the printer from the list", textAlign = TextAlign.Center)
     }
-
-    if (notFound != null) {
-        NotFoundCodeCard(code = notFound, onAskServer = onAskServer, onList = onClearNotFound.merge(onList))
-    }
 }
 
-/** Inline instead of a snackbar: the reason must still be on screen while the user decides. */
+/**
+ * Inline instead of a snackbar: the reason must still be on screen while the user decides. It stays
+ * in place through the server lookup and its answer. [code] is null for a link opened from outside.
+ */
 @Composable
-private fun NotFoundCodeCard(code: String, onAskServer: (String) -> Unit, onList: () -> Unit) {
+private fun CodeLookupCard(
+    code: String?,
+    listLoaded: Boolean,
+    looking: Boolean,
+    failure: PharosFailure?,
+    onAskServer: (String) -> Unit,
+    onList: () -> Unit,
+) {
+    // Pharos answers 401 as well as 404 for an id it does not have.
+    val unknownCode = failure is PharosFailure.NotFound || failure is PharosFailure.Unauthenticated
+    val title = when {
+        looking -> "Looking up ${code ?: "the printer code"}…"
+        unknownCode -> "The print server did not find ${code ?: "that printer code"}"
+        failure != null -> "Could not look up ${code ?: "that printer code"}"
+        !listLoaded -> "The printer list has not loaded"
+        else -> "No printer here carries the code $code"
+    }
+    val body = when {
+        looking -> "Asking the print server. You will review before release."
+        unknownCode -> "Check the code on the label or panel, or choose the printer from the list."
+        failure != null -> failure.shortReason()
+        !listLoaded -> "Ask the server to find $code. You will review before release."
+        else -> "Check the panel code, choose from the list, or ask the server to find it. You will review before release."
+    }
     val (background, foreground) = MasonToneSurfaces(MasonTone.Warn)
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -803,22 +891,29 @@ private fun NotFoundCodeCard(code: String, onAskServer: (String) -> Unit, onList
         contentColor = foreground,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Filled.Help, contentDescription = null, modifier = Modifier.size(24.dp))
+            Row(Modifier.announceChanges(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Lucide.CircleHelp, contentDescription = null, modifier = Modifier.size(24.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("No printer here carries the code $code", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Check the panel code, choose from the list, or ask the server to find it. You will review before release.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(body, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             // Actions use the full card width and grow when their labels wrap at larger fonts.
-            Button(
-                onClick = { onAskServer(code) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) {
-                Text("Look up this code", textAlign = TextAlign.Center)
+            if (code != null) {
+                Button(
+                    onClick = { onAskServer(code) },
+                    enabled = !looking,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        when {
+                            looking -> "Looking up…"
+                            failure != null -> "Look up again"
+                            else -> "Look up this code"
+                        },
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
             TextButton(onClick = onList, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Pick from the list", textAlign = TextAlign.Center)
@@ -827,10 +922,22 @@ private fun NotFoundCodeCard(code: String, onAskServer: (String) -> Unit, onList
     }
 }
 
-/** Small combinator so "clear the error, then go" reads as one action at both call sites. */
-private fun (() -> Unit).merge(next: () -> Unit): () -> Unit = {
-    this()
-    next()
+/** TalkBack reads the content again whenever it changes. */
+internal fun Modifier.announceChanges(): Modifier =
+    semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+
+/** One sentence for a failure shown beside the thing that failed, where advice about addresses is wrong. */
+internal fun PharosFailure.shortReason(): String = when (this) {
+    is PharosFailure.Offline -> "There is no connection to the print server."
+    is PharosFailure.Timeout -> "The print server took too long to answer."
+    is PharosFailure.NotFound -> "The print server has no record of it."
+    is PharosFailure.Unknown -> (throwable as? java.io.IOException)?.message ?: headline()
+    else -> headline()
+}.trimEnd().let { if (it.isEmpty() || it.last() in ".!?") it else "$it." }
+
+/** The certificate prompt is raised by a read, so a retry that met one has to start there. */
+internal fun Session.askAboutCertificate(failure: PharosFailure?) {
+    if (failure is PharosFailure.TlsNotTrusted) refresh()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -845,24 +952,62 @@ fun ConfirmRelease(
     snackbar: SnackbarHostState,
 ) {
     LaunchedEffect(state.outcome) {
-        if (state.outcome != null) router.replaceTop(Route.Result)
+        // The live state: an outcome dismissed a moment ago can still be in this composition's copy.
+        if (session.state.value.outcome != null) router.replaceTop(Route.Result)
     }
 
     val chosen = state.chosen
     val device = state.selectedDevice
-    val canReview = chosen.isNotEmpty() && chosen.all { it.pending } && device != null
-    var printOptions by remember(chosen.map { it.location }) { mutableStateOf(FinishingEdits()) }
-    val hasDraftOptions = printOptions != FinishingEdits()
+    val priceKey = state.priceKey()
+    val canReview = priceKey != null
+    var editLocations by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val canEditOptions = state.capabilities?.finishingUpdateAllowed != false
-    val optionsEnabled = state.busy == null && state.upload == null
-    var preview by remember(chosen, device, state.costCenter) { mutableStateOf<CostPreview?>(null) }
+    val optionsEnabled = !state.mutating
+    var answer by remember { mutableStateOf<PricedAnswer?>(null) }
+    val preview = answer.priceFor(priceKey)
     var retryPrice by remember { mutableStateOf(0) }
-    LaunchedEffect(chosen, device, state.costCenter, state.updatingFinishing, retryPrice) {
-        preview = null
-        if (canReview && !state.updatingFinishing) {
-            val request = session.previewCost(chosen) { preview = it }
-            try { request?.join() } finally { request?.cancel() }
+    LaunchedEffect(priceKey, state.updatingFinishing, retryPrice) {
+        answer = null
+        if (priceKey == null || state.updatingFinishing) return@LaunchedEffect
+        // previewCost prices the live printer and funding, so ask only while they are the ones in the key.
+        session.state.first { it.priceKey() == priceKey }
+        val request = session.previewCost(chosen) { answer = PricedAnswer(priceKey, it) }
+        if (request == null) {
+            answer = PricedAnswer(priceKey, CostPreview("Not available", state.fundingLabel, failed = true))
+        } else {
+            try { request.join() } finally { request.cancel() }
         }
+    }
+
+    val unconfirmed = state.unconfirmedReleases
+    var askAgain by remember(priceKey) { mutableStateOf(false) }
+    // Checked against the live state, not the frame that was tapped.
+    val release: (Boolean) -> Unit = { confirmedAgain ->
+        val live = session.state.value
+        when {
+            answer.priceFor(live.priceKey())?.releasable != true ->
+                session.notify("Something changed after that price. Check the new price, then release.")
+            live.loadingReleaseHistory || live.mutating -> Unit
+            !confirmedAgain && live.unconfirmedReleases.isNotEmpty() -> askAgain = true
+            else -> {
+                askAgain = false
+                session.releaseSelected(live.chosen)
+            }
+        }
+    }
+    if (askAgain && unconfirmed.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { askAgain = false },
+            icon = { Icon(Lucide.TriangleAlert, contentDescription = null) },
+            title = { Text("Release again?") },
+            text = { Text(unconfirmedSentence(unconfirmed) + " Releasing again can print and charge twice.") },
+            confirmButton = {
+                TextButton(onClick = { release(true) }, enabled = releaseWaitReason(state, preview) == null) {
+                    Text("Release again")
+                }
+            },
+            dismissButton = { TextButton(onClick = { askAgain = false }) { Text("Not now") } },
+        )
     }
 
     Scaffold(
@@ -872,16 +1017,12 @@ fun ConfirmRelease(
             if (canReview) ReleaseReviewBar(
                 state = state,
                 preview = preview,
-                hasDraftOptions = hasDraftOptions,
-                canApplyOptions = canEditOptions && optionsEnabled && printOptions.changesAny(chosen),
-                onApplyOptions = {
-                    if (session.applyFinishing(chosen, printOptions, onVerified = { printOptions = FinishingEdits() })) {
-                        preview = null
-                    }
+                again = unconfirmed.isNotEmpty(),
+                onRetryPrice = {
+                    session.askAboutCertificate(preview?.failure)
+                    retryPrice++
                 },
-                onDiscardOptions = { printOptions = FinishingEdits() },
-                onRetryPrice = { retryPrice++ },
-                onRelease = { session.releaseSelected(chosen) },
+                onRelease = { release(false) },
             )
         },
     ) { bar ->
@@ -895,7 +1036,7 @@ fun ConfirmRelease(
         ) {
             if (device == null) {
                 EmptyState(
-                    icon = Icons.Filled.Print,
+                    icon = Lucide.Printer,
                     title = "No printer chosen",
                     body = "Choose a printer to check the price for your selected documents.",
                 )
@@ -908,7 +1049,7 @@ fun ConfirmRelease(
             }
             if (chosen.isEmpty() && state.outcome == null) {
                 EmptyState(
-                    icon = Icons.Filled.Inbox,
+                    icon = Lucide.Inbox,
                     title = "Nothing selected",
                     body = "Go back to the queue and pick the jobs you want at this printer.",
                 )
@@ -924,126 +1065,106 @@ fun ConfirmRelease(
                     body = "Return to the queue and select only documents that are waiting to release.", tone = MasonTone.Warn)
             }
 
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                val station = stationOf(device, state.host)
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrinterBuildingDetails(station.building)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        RowAvatar(Icons.Filled.Print)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            stationRoom(station)?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
-                            MonoDetail(device.label)
-                            if (ReleaseHandoff.openedFromCode) {
-                                // §4 scenario 16: say how the printer was reached; it changes what the
-                                // service desk would check first.
-                                FactChip(
-                                    icon = Icons.Filled.QrCodeScanner,
-                                    label = "Opened from a code",
-                                    modifier = Modifier.padding(top = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val funding = state.costCenter?.takeIf(String::isNotBlank)?.let { "Charge to $it" } ?: "Pay with your balance"
-                        Text(funding, style = MaterialTheme.typography.bodyMedium)
-                        TextButton(
-                            onClick = { router.push(Route.Release) },
-                            enabled = !hasDraftOptions && state.busy == null && state.upload == null,
-                        ) { Text("Change printer") }
-                    }
-                }
-            }
-
-            chosen.singleOrNull()?.let { job ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SectionLabel("Document")
-                    Text(job.name ?: "Untitled document", style = MaterialTheme.typography.titleMedium)
-                    val details = listOfNotNull(
-                        queuePageCount(job),
-                        job.finishing?.pagesPerSide?.takeIf { it > 1 }?.let { "$it pages per side" },
-                    )
-                    if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                }
-            }
-
-            if (canReview) {
-                SectionLabel("Print options")
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (chosen.size > 1) {
-                            Text("Applies to ${chosen.size} selected documents.", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        PrintOptionControls(chosen, printOptions, canEditOptions, optionsEnabled) { printOptions = it }
-                    }
-                }
-            }
-
-            if (chosen.size > 1) {
-                SectionLabel("Selected documents")
-                chosen.forEach { job ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                job.name ?: "Untitled document",
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 2,
-                            )
-                            specLine(job).takeIf { it.isNotBlank() }?.let {
-                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-
-            val balance = state.balanceText
-            if (balance != null && balance.contains('-')) {
+            if (unconfirmed.isNotEmpty()) {
                 NoteCard(
-                    title = "Your balance is already $balance",
-                    body = "The server decides whether the selected funding source can pay.",
-                    icon = Icons.Filled.Payments,
+                    title = "An earlier release got no answer",
+                    body = unconfirmedSentence(unconfirmed) + " Check the printer before releasing again.",
+                    modifier = Modifier.announceChanges(),
+                    icon = Lucide.TriangleAlert,
                     tone = MasonTone.Warn,
+                    action = { TextButton(onClick = { router.push(Route.ReleasedJobs) }) { Text("See released jobs") } },
                 )
             }
-            state.failure?.let { FailureNote(it, onDismiss = session::dismissFailure) }
-            if (!hasDraftOptions && (preview?.failed == true || preview?.blocked == true)) {
-                preview?.reason?.let { NoteCard(title = "Price unavailable", body = it, tone = MasonTone.Warn) }
+
+            val station = stationOf(device, state.host)
+            val printerName = buildingName(station.building) ?: device.label
+            val printerDetails = listOfNotNull(stationRoom(station), device.label.takeUnless { it == printerName })
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text(printerName, style = MaterialTheme.typography.titleMedium)
+                            Text(printerDetails.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { router.push(Route.Release) }, enabled = optionsEnabled) { Text("Change printer") }
+                    }
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                            Text("Pay with", style = MaterialTheme.typography.labelMedium)
+                            Text(state.fundingLabel, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        TextButton(onClick = { router.push(Route.CostCenters) }, enabled = optionsEnabled) { Text("Change payment") }
+                    }
+                }
             }
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel(if (chosen.size == 1) "Document" else "${chosen.size} documents", Modifier.weight(1f))
+                if (chosen.size > 1) {
+                    TextButton(onClick = { editLocations = ArrayList(chosen.map { it.location }) }, enabled = optionsEnabled) {
+                        Text("Edit all options")
+                    }
+                }
+            }
+            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                    chosen.forEachIndexed { index, job ->
+                        if (index > 0) HorizontalDivider()
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(job.name ?: "Untitled document", style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                specLine(job).takeIf { it.isNotBlank() }?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            TextButton(onClick = { editLocations = arrayListOf(job.location) }, enabled = optionsEnabled) {
+                                Text(if (chosen.size == 1) "Print options" else "Options")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Print options are saved from this screen, and their refusal arrives here.
+            state.failure?.let { FailureNote(it, onDismiss = session::dismissFailure) }
         }
     }
+    val jobsToEdit = chosen.filter { it.location in editLocations }
+    if (jobsToEdit.isNotEmpty()) {
+        PrintOptionsDialog(
+            jobs = jobsToEdit,
+            canEdit = canEditOptions,
+            enabled = optionsEnabled,
+            onDismiss = { editLocations = arrayListOf() },
+            onApply = { edits ->
+                if (session.applyFinishing(jobsToEdit, edits)) editLocations = arrayListOf()
+            },
+        )
+    }
+
+}
+
+/** What is known about the newest unanswered release of the selected documents. */
+private fun unconfirmedSentence(records: List<ReleaseRecord>): String {
+    val latest = records.first()
+    val count = records.distinctBy { it.jobLocation }.size
+    val what = if (count == 1) "\"${latest.name.ifBlank { "A document" }}\" was" else "$count of these documents were"
+    val time = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(latest.requestedAt))
+    return "$what already sent to ${latest.printerName} at $time, and the server never confirmed it. It may already be printing."
 }
 
 @Composable
 private fun ReleaseReviewBar(
     state: AppState,
     preview: CostPreview?,
-    hasDraftOptions: Boolean,
-    canApplyOptions: Boolean,
-    onApplyOptions: () -> Unit,
-    onDiscardOptions: () -> Unit,
+    again: Boolean,
     onRetryPrice: () -> Unit,
     onRelease: () -> Unit,
 ) {
     val count = state.chosen.size
-    val priceAvailable = preview != null && !preview.failed && !preview.blocked
-    val canRelease = state.busy == null && state.upload == null && !state.releasing && priceAvailable
+    val waitReason = releaseWaitReason(state, preview)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1055,46 +1176,59 @@ private fun ReleaseReviewBar(
         ) {
             when {
                 state.updatingFinishing -> {
-                    Text("Applying print options…", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Applying print options…",
+                        modifier = Modifier.announceChanges(),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     return@Column
                 }
-                hasDraftOptions -> {
-                    FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(onClick = onApplyOptions, enabled = canApplyOptions) { Text("Apply print options") }
-                        TextButton(onClick = onDiscardOptions) { Text("Discard changes") }
-                    }
-                    return@Column
-                }
-                preview == null -> Text("Checking the price…", style = MaterialTheme.typography.bodyMedium)
-                priceAvailable -> Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Estimated total", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    Text(preview.totalText, style = MaterialTheme.typography.titleMedium)
-                }
-                else -> FlowRow(
-                    Modifier.fillMaxWidth(),
+
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // One node for every state of the price, so TalkBack hears it change.
+                FlowRow(
+                    Modifier.weight(1f).announceChanges(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Price unavailable", style = MaterialTheme.typography.bodyMedium)
+                    when {
+                        preview == null -> Text("Checking the price…", style = MaterialTheme.typography.bodyMedium)
+                        preview.releasable -> {
+                            Text("Estimated total", style = MaterialTheme.typography.titleSmall)
+                            Text(preview.totalText, style = MaterialTheme.typography.titleMedium)
+                        }
+                        else -> Column {
+                            Text("Price unavailable", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                preview.failure?.shortReason() ?: preview.reason
+                                    ?: "The server did not price every selected document.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+                if (preview != null && !preview.releasable) {
                     TextButton(onClick = onRetryPrice) { Text("Check again") }
                 }
             }
+            if (state.mutating && !state.releasing && waitReason != null) {
+                Text(waitReason, modifier = Modifier.announceChanges(), style = MaterialTheme.typography.bodySmall)
+            }
             Button(
                 onClick = onRelease,
-                enabled = canRelease,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                enabled = waitReason == null,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .semantics { if (waitReason != null) stateDescription = waitReason },
             ) {
                 Text(
                     when {
                         state.releasing -> "Releasing…"
+                        again -> "Release again…"
                         count == 1 -> "Release job"
                         else -> "Release $count jobs"
                     },
@@ -1121,7 +1255,8 @@ fun ReleaseResult(
         val clipboard = LocalClipboardManager.current
         val context = LocalContext.current
 
-        LaunchedEffect(outcome) {
+        // Once: the outcome changes again when the queue has been checked, which is not a new result.
+        LaunchedEffect(Unit) {
             if (outcome != null) {
                 haptics.performHapticFeedback(
                     if (outcome.allReleased) HapticFeedbackType.Confirm else HapticFeedbackType.Reject,
@@ -1146,7 +1281,7 @@ fun ReleaseResult(
         ) {
             if (outcome == null) {
                 EmptyState(
-                    icon = Icons.Filled.DoneAll,
+                    icon = Lucide.CheckCheck,
                     title = "Nothing to report",
                     body = "This release was already acknowledged.",
                 )
@@ -1158,6 +1293,7 @@ fun ReleaseResult(
             }
 
             val transport = outcome.transport
+            val mayHaveLanded = transport != null && releaseMayHaveLanded(transport)
             val tone = when {
                 outcome.allReleased -> MasonTone.Ok
                 transport != null -> MasonTone.Error
@@ -1176,20 +1312,31 @@ fun ReleaseResult(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     RowAvatar(
-                        icon = if (transport != null) Icons.Filled.Error else Icons.Filled.DoneAll,
+                        icon = if (transport != null) Lucide.CircleAlert else Lucide.CheckCheck,
                         tone = tone,
                         size = 56,
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         // "3 of 4 jobs released" — the count is the headline, not a green tick.
                         Text(
-                            transport?.headline() ?: outcome.releasedText,
+                            when {
+                                transport == null -> outcome.releasedText
+                                mayHaveLanded -> "Release not confirmed"
+                                else -> "Release not accepted"
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             color = fg,
+                            modifier = Modifier.semantics {
+                                heading()
+                                liveRegion = LiveRegionMode.Assertive
+                            },
                         )
                         Text(
                             when {
-                                transport != null -> "The release could not be confirmed. Check released jobs and your balance before trying again."
+                                transport != null && mayHaveLanded -> "${transport.shortReason()} The documents may have " +
+                                    "been released anyway. Check each one below before trying again."
+
+                                transport != null -> transport.shortReason()
 
                                 outcome.refused.isEmpty() ->
                                     "${outcome.printer} · the server accepted the release. Printing is not yet confirmed."
@@ -1208,7 +1355,7 @@ fun ReleaseResult(
                 }
             }
 
-            if (outcome.released.isNotEmpty() || outcome.refused.size < outcome.requested || transport != null) {
+            if (outcome.released.isNotEmpty() || mayHaveLanded || (transport == null && outcome.refused.size < outcome.requested)) {
                 StopPrintingGuide(outcome.printer, state.selectedDevice?.make, state.host, showQuickStep = true)
             }
 
@@ -1224,7 +1371,7 @@ fun ReleaseResult(
             outcome.released.forEach { loc ->
                 val job = state.jobs.firstOrNull { it.location == loc }
                 ResultRow(
-                    icon = Icons.Filled.CheckCircle,
+                    icon = Lucide.CircleCheck,
                     tone = MasonTone.Ok,
                     name = job?.name ?: outcome.releasedNames[loc] ?: loc.substringAfterLast('/'),
                     amount = job?.let { releaseMoney(state, it.cost) },
@@ -1232,20 +1379,48 @@ fun ReleaseResult(
                 )
             }
             outcome.refused.forEach { rj ->
-                val reason = transport?.headline() ?: rj.reason
-                ResultRow(
-                    icon = Icons.Filled.Error,
-                    tone = MasonTone.Error,
-                    name = rj.name,
-                    amount = null,
-                    chip = if (transport != null) "Unconfirmed" else "Refused",
-                    // The server's sentence, verbatim inside quotes — the prototype's exact frame.
-                    // Client prose never fronts a server-supplied one (§7.1 #1); GMU's own
-                    // JobRelease_JobsFailedCosting line wins over anything this app could say.
-                    line = if (transport != null) "No release acknowledgement. Check the printer before trying again."
-                    else if (reason != null) "Refused. The server said: “$reason”"
-                    else "Refused. The server gave no reason for this job. Ask the service desk.",
-                )
+                if (transport != null) {
+                    val verdict = queueVerdict(rj.queue, mayHaveLanded)
+                    ResultRow(
+                        icon = if (mayHaveLanded) Lucide.TriangleAlert else Lucide.CircleAlert,
+                        tone = if (mayHaveLanded) MasonTone.Warn else MasonTone.Error,
+                        name = rj.name,
+                        amount = null,
+                        chip = verdict.chip,
+                        line = verdict.line,
+                        live = true,
+                    )
+                } else {
+                    ResultRow(
+                        icon = Lucide.CircleAlert,
+                        tone = MasonTone.Error,
+                        name = rj.name,
+                        amount = null,
+                        chip = "Refused",
+                        // The server's sentence, verbatim inside quotes — the prototype's exact frame.
+                        // Client prose never fronts a server-supplied one (§7.1 #1); GMU's own
+                        // JobRelease_JobsFailedCosting line wins over anything this app could say.
+                        line = if (rj.reason != null) "Refused. The server said: “${rj.reason}”"
+                        else "Refused. The server gave no reason for this job. Ask the service desk.",
+                    )
+                }
+            }
+            if (transport != null && outcome.refused.any { it.queue != QueueCheck.StillWaiting && it.queue != QueueCheck.NoLongerWaiting }) {
+                OutlinedButton(
+                    onClick = { session.refresh() },
+                    enabled = !state.refreshing,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(if (state.refreshing) "Checking your queue…" else "Check the queue again") }
+            }
+            if (transport == null && outcome.refused.isNotEmpty() && state.chosen.any { it.pending }) {
+                OutlinedButton(
+                    onClick = {
+                        session.clearOutcome()
+                        router.reset(Route.Queue)
+                        router.push(Route.Confirm)
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Review the refused documents") }
             }
 
             SectionLabel("What moved")
@@ -1253,8 +1428,8 @@ fun ReleaseResult(
                 buildString {
                     appendLine("Printer".padEnd(16) + outcome.printer)
                     appendLine(
-                        "Balance".padEnd(16) +
-                            "${outcome.balanceBefore ?: "—"} → ${outcome.balanceAfter ?: "—"}",
+                        "Balance".padEnd(16) + "${outcome.balanceBefore ?: "—"} → " +
+                            if (transport != null) "not confirmed" else outcome.balanceAfter ?: "—",
                     )
                     append("Asked to charge".padEnd(16) + outcome.fundingIntent)
                 },
@@ -1283,6 +1458,7 @@ fun ReleaseResult(
                         AnnotatedString(
                             releaseReportText(outcome, state.host, state.apiVersion) { loc ->
                                 state.jobs.firstOrNull { it.location == loc }?.name
+                                    ?: outcome.releasedNames[loc]
                                     ?: loc.substringAfterLast('/')
                             },
                         ),
@@ -1293,13 +1469,34 @@ fun ReleaseResult(
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                ButtonGlyph(Icons.Filled.ContentCopy)
+                ButtonGlyph(Lucide.Copy)
                 Text("Copy this for the service desk")
             }
 
             Spacer(Modifier.height(MasonScrollSpacer))
         }
     }
+}
+
+/** What can honestly be said about one document of a release that was not acknowledged. */
+internal data class QueueVerdict(val chip: String, val line: String)
+
+/** Leaving the queue is not proof of printing, and GMU can still list a job it has started. */
+internal fun queueVerdict(queue: QueueCheck?, mayHaveLanded: Boolean): QueueVerdict = when {
+    queue == QueueCheck.NoLongerWaiting -> QueueVerdict(
+        "No longer waiting",
+        "It has left your queue, so it was probably released. Check the printer before sending it again.",
+    )
+    !mayHaveLanded -> QueueVerdict("Not released", "The server did not take this release. You can try again.")
+    queue == QueueCheck.StillWaiting -> QueueVerdict(
+        "Still waiting",
+        "Your queue still lists it, so it was probably not released. Check the printer, then try again.",
+    )
+    queue == QueueCheck.Checking -> QueueVerdict("Checking", "Checking whether it is still in your queue…")
+    else -> QueueVerdict(
+        "Unconfirmed",
+        "Your queue could not be checked. Check the printer and Released jobs before trying again.",
+    )
 }
 
 @Composable
@@ -1310,6 +1507,7 @@ private fun ResultRow(
     amount: String?,
     chip: String? = null,
     line: String,
+    live: Boolean = false,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1326,14 +1524,15 @@ private fun ResultRow(
                 Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 2)
                 Text(
                     line,
+                    modifier = if (live) Modifier.announceChanges() else Modifier,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (chip != null) {
                     FactChip(
-                        icon = Icons.Filled.Block,
+                        icon = Lucide.Ban,
                         label = chip,
-                        tone = MasonTone.Error,
+                        tone = tone,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
@@ -1363,7 +1562,8 @@ internal fun releaseReportText(
             "${if (outcome.transport == null) "refused" else "unconfirmed"} ${outcome.refused.size}",
     )
     appendLine("Asked to charge: ${outcome.fundingIntent}")
-    appendLine("Balance: ${outcome.balanceBefore ?: "—"} → ${outcome.balanceAfter ?: "—"}")
+    // Without an answer the balance was not read again, so the old number would be a claim.
+    appendLine("Balance: ${outcome.balanceBefore ?: "—"} → ${outcome.balanceAfter?.takeIf { outcome.transport == null } ?: "—"}")
     outcome.transport?.let { appendLine("No answer from the server: ${it.headline()}") }
     if (outcome.released.isNotEmpty()) {
         appendLine("Released:")
@@ -1371,8 +1571,10 @@ internal fun releaseReportText(
     }
     if (outcome.refused.isNotEmpty()) {
         appendLine(if (outcome.transport == null) "Refused:" else "Release unconfirmed:")
-        outcome.refused.forEach {
-            appendLine("- ${it.name}: ${if (outcome.transport != null) "check at the printer before retrying" else it.reason ?: "no reason given by the server"}")
+        outcome.refused.forEach { job ->
+            val said = outcome.transport?.let { queueVerdict(job.queue, releaseMayHaveLanded(it)) }
+                ?.let { "${it.chip}. ${it.line}" }
+            appendLine("- ${job.name}: ${said ?: job.reason ?: "no reason given by the server"}")
         }
     }
 }.trimEnd()
